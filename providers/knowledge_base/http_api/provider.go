@@ -71,11 +71,12 @@ func New(transport connector.Transport) (connector.Adapter, error) {
 
 func schema() connector.ProviderSchema {
 	return connector.ProviderSchema{
-		ConnectorKey: ConnectorKey, ProviderKey: ProviderKey, ProviderRevision: "1.5.0",
+		ConnectorKey: ConnectorKey, ProviderKey: ProviderKey, ProviderRevision: "1.6.0",
 		ConfigFields: []connector.ConfigField{
 			{Key: "base_url", Name: "API origin", Type: connector.ConfigFieldText, Required: true, Validation: connector.ConfigValidation{MaxLength: 2048}},
 			{Key: "team_id", Name: "Knowledge service team ID", Type: connector.ConfigFieldText, Required: true, Validation: connector.ConfigValidation{MaxLength: 256}},
 			{Key: "kb_id", Name: "Knowledge base ID", Type: connector.ConfigFieldText, Required: true, Validation: connector.ConfigValidation{MaxLength: 256}},
+			{Key: "space_id", Name: "Server-managed knowledge space", Type: connector.ConfigFieldText, Validation: connector.ConfigValidation{MaxLength: 128}},
 			{Key: "permission_ids_by_user", Name: "Server-managed document access by user", Type: connector.ConfigFieldJSON},
 			{Key: "document_permission_ids", Name: "Server-managed upload document ACL", Type: connector.ConfigFieldJSON},
 			{Key: "analysis_document_ids", Name: "Server-managed structured documents available for analysis", Type: connector.ConfigFieldJSON},
@@ -119,6 +120,9 @@ func settings(connection connector.Connection) (string, string, string, error) {
 func (p *provider) ValidateConfig(connection connector.Connection) error {
 	_, _, _, err := settings(connection)
 	if err != nil {
+		return err
+	}
+	if _, err = spaceScope(connection); err != nil {
 		return err
 	}
 	_, err = permissions(connection, "")
@@ -274,6 +278,17 @@ func (p *provider) request(ctx context.Context, connection connector.Connection,
 		return result, permanent("request_invalid")
 	}
 	body["team_id"], body["kb_id"] = team, kb
+	space, err := spaceScope(connection)
+	if err != nil {
+		return result, err
+	}
+	if space != "" {
+		if path == "/v1/kb/search" {
+			body["space_ids"] = []string{space}
+		} else {
+			body["space_id"] = space
+		}
+	}
 	if len(ids) > 0 {
 		body["permission_ids"] = ids
 	}

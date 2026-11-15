@@ -81,6 +81,13 @@ func (p *provider) documentWrite(ctx context.Context, connection connector.Conne
 		return zero, permanent("access_denied")
 	}
 	query := url.Values{"doc_id": {id}}
+	space, err := spaceScope(connection)
+	if err != nil {
+		return zero, err
+	}
+	if space != "" {
+		query.Set("space_id", space)
+	}
 	var headers map[string][]string
 	if method == http.MethodPost {
 		maximum := MaximumInlineDocumentBytesForFilename(filename)

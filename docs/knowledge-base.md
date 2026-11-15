@@ -39,6 +39,8 @@ PDF、Office、文本、网页和代码路由当前没有在 Builder 代码中�
 
 ## 连接与权限
 
+`space_id` 是宿主选择的知识空间，格式为 1–128 字节、以字母或数字开头的 ASCII 字母/数字/点/下划线/连字符。工作区级 Key 未绑定空间时，上游文档写入要求明确的 space_id。Provider 从 Connection 读取并同时用于写入/删除 URL 查询和 search/fetch/status 请求体，模型或浏览器的操作输入不能选择空间。若 Key 本身已经绑定空间，可以省略此配置，由服务校验其凭据范围；Provider 不虚构默认空间。配置一旦提供，空值、路径、非法类型和控制字符均在 I/O 前拒绝。
+
 配置字段：`base_url`（必填，不设置默认服务商）、`team_id`、`kb_id`、可选 `permission_ids_by_user` 与 `document_permission_ids`。密钥字段：`api_key`，通过 SDK `SecretHeaders` 交由宿主注入 Bearer 鉴权。
 
 每次调用要求可信的认证 Principal 与 Connection 工作区一致。`team_id`、`kb_id` 和文档权限只能来自宿主连接配置；operation payload 不接受这些字段。
