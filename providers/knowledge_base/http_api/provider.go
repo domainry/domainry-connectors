@@ -71,7 +71,7 @@ func New(transport connector.Transport) (connector.Adapter, error) {
 
 func schema() connector.ProviderSchema {
 	return connector.ProviderSchema{
-		ConnectorKey: ConnectorKey, ProviderKey: ProviderKey, ProviderRevision: "1.6.0",
+		ConnectorKey: ConnectorKey, ProviderKey: ProviderKey, ProviderRevision: "1.6.1",
 		ConfigFields: []connector.ConfigField{
 			{Key: "base_url", Name: "API origin", Type: connector.ConfigFieldText, Required: true, Validation: connector.ConfigValidation{MaxLength: 2048}},
 			{Key: "team_id", Name: "Knowledge service team ID", Type: connector.ConfigFieldText, Required: true, Validation: connector.ConfigValidation{MaxLength: 256}},
@@ -367,7 +367,7 @@ func (p *provider) exchangeRequest(ctx context.Context, method, target, contentT
 				return result, permanent("source_changed")
 			}
 			if status != 0 {
-				return result, permanent("failed")
+				return result, serviceError(status, envelope["err_msg"])
 			}
 		}
 	}
