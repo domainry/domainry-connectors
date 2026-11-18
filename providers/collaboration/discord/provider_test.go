@@ -55,6 +55,20 @@ type gatewaySession struct {
 	closed   bool
 }
 
+var errStopGatewayFixture = errors.New("stop gateway fixture")
+
+type gatewayCaptureSink struct {
+	checkpoints []connector.StreamCheckpoint
+}
+
+func (s *gatewayCaptureSink) Commit(_ context.Context, checkpoint connector.StreamCheckpoint) error {
+	s.checkpoints = append(s.checkpoints, checkpoint)
+	if len(checkpoint.Events) != 0 {
+		return errStopGatewayFixture
+	}
+	return nil
+}
+
 func (s *gatewaySession) Send(_ context.Context, message connector.WebSocketMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -171,7 +185,7 @@ func TestWebhookVerifiesEd25519AndNormalizesIdentity(t *testing.T) {
 	}
 }
 
-func TestGatewayBackgroundIdentifiesFiltersBotsAndResumes(t *testing.T) {
+func TestGatewayStreamIdentifiesFiltersBotsAndResumes(t *testing.T) {
 	firstSession := &gatewaySession{received: []connector.WebSocketMessage{
 		gatewayMessage(`{"op":10,"d":{"heartbeat_interval":45000},"s":null,"t":null}`),
 		gatewayMessage(`{"op":0,"d":{"session_id":"session-1","resume_gateway_url":"ws://localhost:8081","user":{"id":"bot-1"}},"s":1,"t":"READY"}`),
@@ -183,15 +197,17 @@ func TestGatewayBackgroundIdentifiesFiltersBotsAndResumes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	processor := adapter.(connector.BackgroundProcessor)
+	processor := adapter.(connector.StreamProcessor)
 	current := gatewayConnection()
-	if tasks := processor.BackgroundTasks(current); len(tasks) != 1 || tasks[0].Key != discordGatewayTaskKey || tasks[0].StateVersion != discordGatewayStateVersion {
-		t.Fatalf("tasks=%+v", tasks)
+	if streams := processor.Streams(current); len(streams) != 1 || streams[0].Key != discordGatewayTaskKey || streams[0].StateVersion != discordGatewayStateVersion {
+		t.Fatalf("streams=%+v", streams)
 	}
-	result, err := processor.ProcessBackground(t.Context(), connector.BackgroundRequest{TaskKey: discordGatewayTaskKey, StateVersion: discordGatewayStateVersion, Connection: current, Secrets: map[string]string{"bot_token": "bot-secret"}, Now: time.Date(2026, 11, 18, 8, 1, 3, 0, time.UTC), Principal: connector.Principal{IsAuthenticated: true, WorkspaceID: "workspace-1"}})
-	if err != nil {
-		t.Fatal(err)
+	firstSink := &gatewayCaptureSink{}
+	err = processor.RunStream(t.Context(), connector.StreamRequest{StreamKey: discordGatewayTaskKey, StateVersion: discordGatewayStateVersion, Connection: current, Secrets: map[string]string{"bot_token": "bot-secret"}, Now: time.Date(2026, 11, 18, 8, 1, 3, 0, time.UTC), Principal: connector.Principal{IsAuthenticated: true, WorkspaceID: "workspace-1"}}, firstSink)
+	if !errors.Is(err, errStopGatewayFixture) {
+		t.Fatalf("stream error=%v", err)
 	}
+	result := firstSink.checkpoints[len(firstSink.checkpoints)-1]
 	if err := result.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -219,10 +235,12 @@ func TestGatewayBackgroundIdentifiesFiltersBotsAndResumes(t *testing.T) {
 		gatewayMessage(`{"op":0,"d":{"id":"message-2","channel_id":"dm-1","content":"Still failing","timestamp":"2026-11-18T08:02:00Z","author":{"id":"user-1","username":"alice"}},"s":5,"t":"MESSAGE_CREATE"}`),
 	}}
 	transport.session = secondSession
-	result, err = processor.ProcessBackground(t.Context(), connector.BackgroundRequest{TaskKey: discordGatewayTaskKey, StateVersion: discordGatewayStateVersion, Connection: current, State: result.State, Secrets: map[string]string{"bot_token": "bot-secret"}, Now: time.Date(2026, 11, 18, 8, 2, 1, 0, time.UTC), Principal: connector.Principal{IsAuthenticated: true, WorkspaceID: "workspace-1"}})
-	if err != nil || len(result.Events) != 1 {
-		t.Fatalf("result=%+v err=%v", result, err)
+	secondSink := &gatewayCaptureSink{}
+	err = processor.RunStream(t.Context(), connector.StreamRequest{StreamKey: discordGatewayTaskKey, StateVersion: discordGatewayStateVersion, Connection: current, State: result.State, Secrets: map[string]string{"bot_token": "bot-secret"}, Now: time.Date(2026, 11, 18, 8, 2, 1, 0, time.UTC), Principal: connector.Principal{IsAuthenticated: true, WorkspaceID: "workspace-1"}}, secondSink)
+	if !errors.Is(err, errStopGatewayFixture) || len(secondSink.checkpoints) == 0 {
+		t.Fatalf("checkpoints=%+v err=%v", secondSink.checkpoints, err)
 	}
+	result = secondSink.checkpoints[len(secondSink.checkpoints)-1]
 	if len(secondSession.sent) != 1 || !strings.Contains(string(secondSession.sent[0].Data), `"op":6`) || !strings.Contains(string(secondSession.sent[0].Data), `"session_id":"session-1"`) || !strings.Contains(string(secondSession.sent[0].Data), `"seq":3`) {
 		t.Fatalf("resume=%+v", secondSession.sent)
 	}
@@ -231,18 +249,18 @@ func TestGatewayBackgroundIdentifiesFiltersBotsAndResumes(t *testing.T) {
 	}
 }
 
-func TestGatewayBackgroundRequiresActiveOptInAndRejectsUnsafeEndpoints(t *testing.T) {
+func TestGatewayStreamRequiresActiveOptInAndRejectsUnsafeEndpoints(t *testing.T) {
 	adapter, _ := New(&recordingTransport{})
-	processor := adapter.(connector.BackgroundProcessor)
+	processor := adapter.(connector.StreamProcessor)
 	connection := gatewayConnection()
 	connection.Status = "inactive"
-	if tasks := processor.BackgroundTasks(connection); len(tasks) != 0 {
-		t.Fatalf("inactive tasks=%+v", tasks)
+	if streams := processor.Streams(connection); len(streams) != 0 {
+		t.Fatalf("inactive streams=%+v", streams)
 	}
 	connection.Status = "active"
 	connection.Config["gateway_enabled"] = false
-	if tasks := processor.BackgroundTasks(connection); len(tasks) != 0 {
-		t.Fatalf("disabled tasks=%+v", tasks)
+	if streams := processor.Streams(connection); len(streams) != 0 {
+		t.Fatalf("disabled streams=%+v", streams)
 	}
 	validator := adapter.(connector.ConfigValidator)
 	connection.Config["gateway_enabled"] = true
@@ -254,13 +272,56 @@ func TestGatewayBackgroundRequiresActiveOptInAndRejectsUnsafeEndpoints(t *testin
 	}
 }
 
+func TestGatewayStreamCancellationInterruptsReceiveAndClosesSession(t *testing.T) {
+	session := &gatewaySession{received: []connector.WebSocketMessage{
+		gatewayMessage(`{"op":10,"d":{"heartbeat_interval":45000},"s":null,"t":null}`),
+	}}
+	adapter, err := New(&recordingTransport{session: session})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- adapter.(connector.StreamProcessor).RunStream(ctx, connector.StreamRequest{
+			StreamKey: discordGatewayTaskKey, StateVersion: discordGatewayStateVersion, Connection: gatewayConnection(),
+			Secrets: map[string]string{"bot_token": "bot-secret"}, Now: time.Now().UTC(),
+		}, &gatewayCaptureSink{})
+	}()
+	deadline := time.Now().Add(time.Second)
+	for {
+		session.mu.Lock()
+		started := len(session.sent) != 0
+		session.mu.Unlock()
+		if started || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("stream cancellation error=%v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("stream did not stop after cancellation")
+	}
+	session.mu.Lock()
+	closed := session.closed
+	session.mu.Unlock()
+	if !closed {
+		t.Fatal("gateway session was not closed")
+	}
+}
+
 func gatewayMessage(value string) connector.WebSocketMessage {
 	return connector.WebSocketMessage{Type: connector.WebSocketMessageText, Data: []byte(value)}
 }
 
 func gatewayConnection() connector.Connection {
 	return connector.Connection{Key: "discord-primary", ConnectorKey: ConnectorKey, ProviderKey: ProviderKey, Status: "active", Config: map[string]any{
-		"api_base_url": "http://localhost:8080", "gateway_enabled": true, "gateway_url": "ws://localhost:8081", "gateway_intents": defaultGatewayIntents, "gateway_receive_seconds": 5, "timeout_seconds": 15,
+		"api_base_url": "http://localhost:8080", "gateway_enabled": true, "gateway_url": "ws://localhost:8081", "gateway_intents": defaultGatewayIntents, "timeout_seconds": 15,
 	}}
 }
 

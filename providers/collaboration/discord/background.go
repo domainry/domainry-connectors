@@ -35,34 +35,37 @@ type discordGatewayEnvelope struct {
 	T  string          `json:"t"`
 }
 
-func (*provider) BackgroundTasks(connection connector.Connection) []connector.BackgroundTaskDescriptor {
+func (*provider) Streams(connection connector.Connection) []connector.StreamDescriptor {
 	if connection.Status != "active" || !discordConfigBool(connection.Config, "gateway_enabled", false) {
 		return nil
 	}
-	return []connector.BackgroundTaskDescriptor{{Key: discordGatewayTaskKey, StateVersion: discordGatewayStateVersion}}
+	return []connector.StreamDescriptor{{Key: discordGatewayTaskKey, StateVersion: discordGatewayStateVersion}}
 }
 
-func (p *provider) ProcessBackground(ctx context.Context, request connector.BackgroundRequest) (connector.BackgroundResult, error) {
+func (p *provider) RunStream(ctx context.Context, request connector.StreamRequest, sink connector.StreamSink) error {
 	if err := request.Validate(); err != nil {
-		return connector.BackgroundResult{}, err
+		return err
 	}
-	if request.Connection.ConnectorKey != ConnectorKey || request.Connection.ProviderKey != ProviderKey || request.TaskKey != discordGatewayTaskKey || request.StateVersion != discordGatewayStateVersion {
-		return connector.BackgroundResult{}, permanent("gateway.request_invalid", "Discord Gateway background request is invalid")
+	if sink == nil {
+		return permanent("gateway.sink_required", "Discord Gateway stream sink is required")
+	}
+	if request.Connection.ConnectorKey != ConnectorKey || request.Connection.ProviderKey != ProviderKey || request.StreamKey != discordGatewayTaskKey || request.StateVersion != discordGatewayStateVersion {
+		return permanent("gateway.request_invalid", "Discord Gateway stream request is invalid")
 	}
 	if err := p.ValidateConfig(request.Connection); err != nil {
-		return connector.BackgroundResult{}, err
+		return err
 	}
 	webSockets, ok := p.transport.(connector.WebSocketTransport)
 	if !ok {
-		return connector.BackgroundResult{}, permanent("gateway.transport_unavailable", "Runtime WebSocket transport is unavailable")
+		return permanent("gateway.transport_unavailable", "Runtime WebSocket transport is unavailable")
 	}
 	token := strings.TrimSpace(request.Secrets["bot_token"])
 	if token == "" {
-		return connector.BackgroundResult{}, permanent("bot_token_required", "resolved Discord bot token is required")
+		return permanent("bot_token_required", "resolved Discord bot token is required")
 	}
 	state, err := decodeDiscordGatewayState(request.State)
 	if err != nil {
-		return connector.BackgroundResult{}, err
+		return err
 	}
 	gatewayURL := config(request.Connection, "gateway_url", defaultGateway)
 	if state.ResumeGatewayURL != "" {
@@ -72,59 +75,66 @@ func (p *provider) ProcessBackground(ctx context.Context, request connector.Back
 		state.SessionID, state.Sequence, state.ResumeGatewayURL = "", nil, ""
 		gatewayURL = config(request.Connection, "gateway_url", defaultGateway)
 		if err = validateGatewayURL(gatewayURL); err != nil {
-			return connector.BackgroundResult{}, err
+			return err
 		}
 	}
 	session, err := webSockets.OpenWebSocket(ctx, connector.WebSocketRequest{URL: gatewayURL, MaxMessageBytes: discordGatewayMessageLimit})
 	if err != nil {
-		return connector.BackgroundResult{}, connector.RetryableError("discord.gateway_connect_failed", err)
+		return connector.RetryableError("discord.gateway_connect_failed", err)
 	}
-	defer closeDiscordGateway(session)
+	sessionContext, cancelSession := context.WithCancel(ctx)
+	receiveDone := make(chan struct{})
+	messages := make(chan discordGatewayReceive, 1)
+	receiverStarted := false
+	defer func() {
+		cancelSession()
+		closeDiscordGateway(session)
+		if receiverStarted {
+			<-receiveDone
+		}
+	}()
 
 	helloContext, cancelHello := context.WithTimeout(ctx, 15*time.Second)
 	hello, err := session.Receive(helloContext)
 	cancelHello()
 	if err != nil {
-		return connector.BackgroundResult{}, connector.RetryableError("discord.gateway_hello_failed", err)
+		return connector.RetryableError("discord.gateway_hello_failed", err)
 	}
 	heartbeatInterval, err := discordHeartbeatInterval(hello)
 	if err != nil {
-		return connector.BackgroundResult{}, err
+		return err
 	}
 	if err := sendDiscordGatewayStart(ctx, session, state, token, intValue(request.Connection.Config["gateway_intents"], defaultGatewayIntents)); err != nil {
-		return connector.BackgroundResult{}, connector.RetryableError("discord.gateway_start_failed", err)
+		return connector.RetryableError("discord.gateway_start_failed", err)
 	}
 
-	receiveSeconds := intValue(request.Connection.Config["gateway_receive_seconds"], 30)
-	runContext, cancelRun := context.WithTimeout(ctx, time.Duration(receiveSeconds)*time.Second)
-	defer cancelRun()
-	messages := make(chan discordGatewayReceive, 1)
-	go receiveDiscordGateway(runContext, session, messages)
+	receiverStarted = true
+	go receiveDiscordGateway(sessionContext, session, messages, receiveDone)
 	heartbeats := time.NewTicker(heartbeatInterval)
 	defer heartbeats.Stop()
 	heartbeatAcknowledged := true
 	for {
 		select {
-		case <-runContext.Done():
-			return discordGatewayResult(request.Now, state, nil), nil
+		case <-ctx.Done():
+			return ctx.Err()
 		case <-heartbeats.C:
 			if !heartbeatAcknowledged {
-				return discordGatewayResult(request.Now, state, nil), nil
+				return connector.RetryableError("discord.gateway_heartbeat_timeout", fmt.Errorf("Discord Gateway heartbeat was not acknowledged"))
 			}
-			if err := sendDiscordHeartbeat(runContext, session, state.Sequence); err != nil {
-				return discordGatewayResult(request.Now, state, nil), nil
+			if err := sendDiscordHeartbeat(sessionContext, session, state.Sequence); err != nil {
+				return connector.RetryableError("discord.gateway_heartbeat_failed", err)
 			}
 			heartbeatAcknowledged = false
 		case received := <-messages:
 			if received.err != nil {
-				if runContext.Err() != nil || state.SessionID != "" {
-					return discordGatewayResult(request.Now, state, nil), nil
+				if ctx.Err() != nil {
+					return ctx.Err()
 				}
-				return connector.BackgroundResult{}, connector.RetryableError("discord.gateway_receive_failed", received.err)
+				return connector.RetryableError("discord.gateway_receive_failed", received.err)
 			}
 			envelope, decodeErr := decodeDiscordGatewayEnvelope(received.message)
 			if decodeErr != nil {
-				return connector.BackgroundResult{}, decodeErr
+				return decodeErr
 			}
 			if envelope.S != nil {
 				sequence := *envelope.S
@@ -134,28 +144,31 @@ func (p *provider) ProcessBackground(ctx context.Context, request connector.Back
 			case 0:
 				events, dispatchErr := applyDiscordDispatch(&state, request.Connection.Key, envelope)
 				if dispatchErr != nil {
-					return connector.BackgroundResult{}, dispatchErr
+					return dispatchErr
 				}
-				if len(events) != 0 {
-					state.Processed += int64(len(events))
-					return discordGatewayResult(request.Now, state, events), nil
+				state.Processed += int64(len(events))
+				if err := sink.Commit(ctx, discordGatewayCheckpoint(state, events)); err != nil {
+					return err
 				}
 			case 1:
-				if err := sendDiscordHeartbeat(runContext, session, state.Sequence); err != nil {
-					return discordGatewayResult(request.Now, state, nil), nil
+				if err := sendDiscordHeartbeat(sessionContext, session, state.Sequence); err != nil {
+					return connector.RetryableError("discord.gateway_heartbeat_failed", err)
 				}
 				heartbeatAcknowledged = false
 			case 7:
-				return discordGatewayResult(request.Now, state, nil), nil
+				return connector.RetryableError("discord.gateway_reconnect_requested", fmt.Errorf("Discord Gateway requested reconnect"))
 			case 9:
 				resumable := false
 				if json.Unmarshal(envelope.D, &resumable) != nil {
-					return connector.BackgroundResult{}, permanent("gateway.invalid_session_payload", "Discord Gateway invalid-session payload is invalid")
+					return permanent("gateway.invalid_session_payload", "Discord Gateway invalid-session payload is invalid")
 				}
 				if !resumable {
 					state.SessionID, state.Sequence, state.ResumeGatewayURL, state.BotUserID = "", nil, "", ""
 				}
-				return discordGatewayResult(request.Now, state, nil), nil
+				if err := sink.Commit(ctx, discordGatewayCheckpoint(state, nil)); err != nil {
+					return err
+				}
+				return connector.RetryableError("discord.gateway_session_invalid", fmt.Errorf("Discord Gateway session is invalid"))
 			case 11:
 				heartbeatAcknowledged = true
 			}
@@ -168,7 +181,8 @@ type discordGatewayReceive struct {
 	err     error
 }
 
-func receiveDiscordGateway(ctx context.Context, session connector.WebSocketSession, output chan<- discordGatewayReceive) {
+func receiveDiscordGateway(ctx context.Context, session connector.WebSocketSession, output chan<- discordGatewayReceive, done chan<- struct{}) {
+	defer close(done)
 	for {
 		message, err := session.Receive(ctx)
 		select {
@@ -334,13 +348,13 @@ func discordMessageEvent(connectionKey, botUserID string, raw json.RawMessage) (
 	return connector.BackgroundEvent{ExternalID: "discord:" + connectionKey + ":message:" + payload.ID, EventType: "discord.message.received", Payload: encoded}, true, nil
 }
 
-func discordGatewayResult(now time.Time, state discordGatewayState, events []connector.BackgroundEvent) connector.BackgroundResult {
+func discordGatewayCheckpoint(state discordGatewayState, events []connector.BackgroundEvent) connector.StreamCheckpoint {
 	raw, _ := json.Marshal(state)
 	phase := "connecting"
 	if state.SessionID != "" {
 		phase = "connected"
 	}
-	return connector.BackgroundResult{State: raw, NextDueAt: now.Add(time.Second), Events: events, Progress: &connector.BackgroundProgress{
+	return connector.StreamCheckpoint{State: raw, Events: events, Progress: &connector.BackgroundProgress{
 		Phase: phase, Unit: "message", CompletedUnits: state.Processed, InitializationComplete: state.SessionID != "",
 	}}
 }
@@ -392,4 +406,4 @@ func discordConfigBool(values map[string]any, key string, fallback bool) bool {
 	return fallback
 }
 
-var _ connector.BackgroundProcessor = (*provider)(nil)
+var _ connector.StreamProcessor = (*provider)(nil)
