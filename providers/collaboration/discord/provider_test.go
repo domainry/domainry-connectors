@@ -8,16 +8,20 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	connector "github.com/domainry/domainry-connector-sdk"
 	"github.com/domainry/domainry-connector-sdk/contracttest"
 )
 
 type recordingTransport struct {
-	requests  []connector.HTTPRequest
-	responses []connector.HTTPResponse
-	errors    []error
+	requests          []connector.HTTPRequest
+	responses         []connector.HTTPResponse
+	errors            []error
+	webSocketRequests []connector.WebSocketRequest
+	session           connector.WebSocketSession
 }
 
 func (t *recordingTransport) RoundTripHTTP(_ context.Context, request connector.HTTPRequest) (connector.HTTPResponse, error) {
@@ -35,6 +39,50 @@ func (t *recordingTransport) RoundTripHTTP(_ context.Context, request connector.
 }
 func (*recordingTransport) ExecuteSQL(context.Context, connector.SQLRequest) (connector.SQLResult, error) {
 	return connector.SQLResult{}, errors.New("unexpected SQL")
+}
+func (t *recordingTransport) OpenWebSocket(_ context.Context, request connector.WebSocketRequest) (connector.WebSocketSession, error) {
+	t.webSocketRequests = append(t.webSocketRequests, request)
+	if t.session == nil {
+		return nil, errors.New("websocket fixture missing")
+	}
+	return t.session, nil
+}
+
+type gatewaySession struct {
+	mu       sync.Mutex
+	received []connector.WebSocketMessage
+	sent     []connector.WebSocketMessage
+	closed   bool
+}
+
+func (s *gatewaySession) Send(_ context.Context, message connector.WebSocketMessage) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sent = append(s.sent, message)
+	return nil
+}
+func (s *gatewaySession) Receive(ctx context.Context) (connector.WebSocketMessage, error) {
+	for {
+		s.mu.Lock()
+		if len(s.received) != 0 {
+			message := s.received[0]
+			s.received = s.received[1:]
+			s.mu.Unlock()
+			return message, nil
+		}
+		s.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return connector.WebSocketMessage{}, ctx.Err()
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+func (s *gatewaySession) Close(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	return nil
 }
 
 func TestDescriptorModeCredentialAndEndpointBoundary(t *testing.T) {
@@ -121,6 +169,99 @@ func TestWebhookVerifiesEd25519AndNormalizesIdentity(t *testing.T) {
 	if _, err = verifier.VerifyWebhook(t.Context(), bad); err == nil {
 		t.Fatal("invalid signature accepted")
 	}
+}
+
+func TestGatewayBackgroundIdentifiesFiltersBotsAndResumes(t *testing.T) {
+	firstSession := &gatewaySession{received: []connector.WebSocketMessage{
+		gatewayMessage(`{"op":10,"d":{"heartbeat_interval":45000},"s":null,"t":null}`),
+		gatewayMessage(`{"op":0,"d":{"session_id":"session-1","resume_gateway_url":"ws://localhost:8081","user":{"id":"bot-1"}},"s":1,"t":"READY"}`),
+		gatewayMessage(`{"op":0,"d":{"id":"message-bot","channel_id":"channel-1","guild_id":"guild-1","content":"ignore","timestamp":"2026-11-18T08:00:00Z","author":{"id":"bot-2","username":"Bot","bot":true}},"s":2,"t":"MESSAGE_CREATE"}`),
+		gatewayMessage(`{"op":0,"d":{"id":"message-1","channel_id":"thread-1","guild_id":"guild-1","content":"Please help","timestamp":"2026-11-18T08:01:02.123Z","author":{"id":"user-1","username":"alice","global_name":"Alice"},"message_reference":{"message_id":"root-1","channel_id":"channel-1"}},"s":3,"t":"MESSAGE_CREATE"}`),
+	}}
+	transport := &recordingTransport{session: firstSession}
+	adapter, err := New(transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	processor := adapter.(connector.BackgroundProcessor)
+	current := gatewayConnection()
+	if tasks := processor.BackgroundTasks(current); len(tasks) != 1 || tasks[0].Key != discordGatewayTaskKey || tasks[0].StateVersion != discordGatewayStateVersion {
+		t.Fatalf("tasks=%+v", tasks)
+	}
+	result, err := processor.ProcessBackground(t.Context(), connector.BackgroundRequest{TaskKey: discordGatewayTaskKey, StateVersion: discordGatewayStateVersion, Connection: current, Secrets: map[string]string{"bot_token": "bot-secret"}, Now: time.Date(2026, 11, 18, 8, 1, 3, 0, time.UTC), Principal: connector.Principal{IsAuthenticated: true, WorkspaceID: "workspace-1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := result.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Events) != 1 || result.Events[0].ExternalID != "discord:discord-primary:message:message-1" || result.Events[0].EventType != "discord.message.received" {
+		t.Fatalf("events=%+v", result.Events)
+	}
+	var payload map[string]any
+	if json.Unmarshal(result.Events[0].Payload, &payload) != nil || payload["thread_id"] != "thread-1" || payload["external_user_ref"] != "user-1" || payload["body"] != "Please help" || payload["provider_tenant_ref"] != "guild-1" {
+		t.Fatalf("payload=%s", result.Events[0].Payload)
+	}
+	state, err := decodeDiscordGatewayState(result.State)
+	if err != nil || state.SessionID != "session-1" || state.Sequence == nil || *state.Sequence != 3 || state.BotUserID != "bot-1" || state.Processed != 1 {
+		t.Fatalf("state=%+v err=%v", state, err)
+	}
+	if len(firstSession.sent) != 1 || !strings.Contains(string(firstSession.sent[0].Data), `"op":2`) || !strings.Contains(string(firstSession.sent[0].Data), `"token":"bot-secret"`) {
+		t.Fatalf("identify=%+v", firstSession.sent)
+	}
+	if len(transport.webSocketRequests) != 1 || strings.Contains(transport.webSocketRequests[0].URL, "bot-secret") || len(transport.webSocketRequests[0].SecretHeaders) != 0 {
+		t.Fatalf("websocket request leaked token=%+v", transport.webSocketRequests)
+	}
+
+	secondSession := &gatewaySession{received: []connector.WebSocketMessage{
+		gatewayMessage(`{"op":10,"d":{"heartbeat_interval":45000},"s":null,"t":null}`),
+		gatewayMessage(`{"op":0,"d":{},"s":4,"t":"RESUMED"}`),
+		gatewayMessage(`{"op":0,"d":{"id":"message-2","channel_id":"dm-1","content":"Still failing","timestamp":"2026-11-18T08:02:00Z","author":{"id":"user-1","username":"alice"}},"s":5,"t":"MESSAGE_CREATE"}`),
+	}}
+	transport.session = secondSession
+	result, err = processor.ProcessBackground(t.Context(), connector.BackgroundRequest{TaskKey: discordGatewayTaskKey, StateVersion: discordGatewayStateVersion, Connection: current, State: result.State, Secrets: map[string]string{"bot_token": "bot-secret"}, Now: time.Date(2026, 11, 18, 8, 2, 1, 0, time.UTC), Principal: connector.Principal{IsAuthenticated: true, WorkspaceID: "workspace-1"}})
+	if err != nil || len(result.Events) != 1 {
+		t.Fatalf("result=%+v err=%v", result, err)
+	}
+	if len(secondSession.sent) != 1 || !strings.Contains(string(secondSession.sent[0].Data), `"op":6`) || !strings.Contains(string(secondSession.sent[0].Data), `"session_id":"session-1"`) || !strings.Contains(string(secondSession.sent[0].Data), `"seq":3`) {
+		t.Fatalf("resume=%+v", secondSession.sent)
+	}
+	if json.Unmarshal(result.Events[0].Payload, &payload) != nil || payload["provider_tenant_ref"] != "direct" || payload["thread_kind"] != "direct" {
+		t.Fatalf("direct payload=%s", result.Events[0].Payload)
+	}
+}
+
+func TestGatewayBackgroundRequiresActiveOptInAndRejectsUnsafeEndpoints(t *testing.T) {
+	adapter, _ := New(&recordingTransport{})
+	processor := adapter.(connector.BackgroundProcessor)
+	connection := gatewayConnection()
+	connection.Status = "inactive"
+	if tasks := processor.BackgroundTasks(connection); len(tasks) != 0 {
+		t.Fatalf("inactive tasks=%+v", tasks)
+	}
+	connection.Status = "active"
+	connection.Config["gateway_enabled"] = false
+	if tasks := processor.BackgroundTasks(connection); len(tasks) != 0 {
+		t.Fatalf("disabled tasks=%+v", tasks)
+	}
+	validator := adapter.(connector.ConfigValidator)
+	connection.Config["gateway_enabled"] = true
+	for _, endpoint := range []string{"https://gateway.discord.gg", "ws://gateway.discord.gg/?v=10&encoding=json", "wss://discord.com/?v=10&encoding=json", "wss://gateway.discord.gg/?v=9&encoding=json"} {
+		connection.Config["gateway_url"] = endpoint
+		if err := validator.ValidateConfig(connection); err == nil {
+			t.Fatalf("unsafe gateway accepted=%s", endpoint)
+		}
+	}
+}
+
+func gatewayMessage(value string) connector.WebSocketMessage {
+	return connector.WebSocketMessage{Type: connector.WebSocketMessageText, Data: []byte(value)}
+}
+
+func gatewayConnection() connector.Connection {
+	return connector.Connection{Key: "discord-primary", ConnectorKey: ConnectorKey, ProviderKey: ProviderKey, Status: "active", Config: map[string]any{
+		"api_base_url": "http://localhost:8080", "gateway_enabled": true, "gateway_url": "ws://localhost:8081", "gateway_intents": defaultGatewayIntents, "gateway_receive_seconds": 5, "timeout_seconds": 15,
+	}}
 }
 
 func TestValidationProviderPayloadAndFailureClassification(t *testing.T) {

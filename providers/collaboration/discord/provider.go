@@ -8,18 +8,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	connector "github.com/domainry/domainry-connector-sdk"
-	"github.com/domainry/domainry-connectors/internal/notificationmessage"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+
+	connector "github.com/domainry/domainry-connector-sdk"
+	"github.com/domainry/domainry-connectors/internal/notificationmessage"
 )
 
 const (
 	ConnectorKey   = "collaboration"
 	ProviderKey    = "discord"
 	defaultAPIBase = "https://discord.com/api/v10"
+	defaultGateway = "wss://gateway.discord.gg/?v=10&encoding=json"
 	responseLimit  = 4 << 20
 )
 
@@ -72,22 +74,32 @@ func New(transport connector.Transport) (connector.Adapter, error) {
 }
 func schema() connector.ProviderSchema {
 	min, max := float64(1), float64(60)
-	return connector.ProviderSchema{ConnectorKey: ConnectorKey, ProviderKey: ProviderKey, ProviderRevision: "1.0.0", ConfigFields: []connector.ConfigField{{Key: "api_base_url", Name: "Discord API base URL", Type: connector.ConfigFieldText, Required: true, Default: json.RawMessage(`"https://discord.com/api/v10"`)}, {Key: "channel_id", Name: "Default channel ID", Type: connector.ConfigFieldText}, {Key: "application_public_key", Name: "Application public key", Type: connector.ConfigFieldText}, {Key: "timeout_seconds", Name: "Timeout seconds", Type: connector.ConfigFieldInteger, Default: json.RawMessage(`15`), Validation: connector.ConfigValidation{Min: &min, Max: &max}}}, SecretFields: []connector.SecretField{{Key: "bot_token", Name: "Discord bot token", Required: true, CredentialKind: connector.SecretCredentialBearerToken, MaterialFormat: connector.SecretMaterialOpaque, RotationPolicy: connector.SecretRotationManual, ExpiryPolicy: connector.SecretExpiryOptional, TestRequirement: connector.SecretTestWhenBound}}}
+	intentMin, intentMax := float64(1), float64(1<<30-1)
+	return connector.ProviderSchema{ConnectorKey: ConnectorKey, ProviderKey: ProviderKey, ProviderRevision: "1.1.0", ConfigFields: []connector.ConfigField{{Key: "api_base_url", Name: "Discord API base URL", Type: connector.ConfigFieldText, Required: true, Default: json.RawMessage(`"https://discord.com/api/v10"`)}, {Key: "channel_id", Name: "Default channel ID", Type: connector.ConfigFieldText}, {Key: "application_public_key", Name: "Application public key", Type: connector.ConfigFieldText}, {Key: "gateway_enabled", Name: "Receive ordinary messages through Gateway", Type: connector.ConfigFieldBoolean, Default: json.RawMessage(`false`)}, {Key: "gateway_url", Name: "Discord Gateway URL", Type: connector.ConfigFieldText, Required: true, Default: json.RawMessage(`"wss://gateway.discord.gg/?v=10&encoding=json"`)}, {Key: "gateway_intents", Name: "Discord Gateway intents", Type: connector.ConfigFieldInteger, Default: json.RawMessage(`37376`), Validation: connector.ConfigValidation{Min: &intentMin, Max: &intentMax}}, {Key: "gateway_receive_seconds", Name: "Gateway receive window seconds", Type: connector.ConfigFieldInteger, Default: json.RawMessage(`30`), Validation: connector.ConfigValidation{Min: &min, Max: &max}}, {Key: "timeout_seconds", Name: "Timeout seconds", Type: connector.ConfigFieldInteger, Default: json.RawMessage(`15`), Validation: connector.ConfigValidation{Min: &min, Max: &max}}}, SecretFields: []connector.SecretField{{Key: "bot_token", Name: "Discord bot token", Required: true, CredentialKind: connector.SecretCredentialBearerToken, MaterialFormat: connector.SecretMaterialOpaque, RotationPolicy: connector.SecretRotationManual, ExpiryPolicy: connector.SecretExpiryOptional, TestRequirement: connector.SecretTestWhenBound}}}
 }
 func (p *provider) ValidateConfig(connection connector.Connection) error {
 	parsed, err := url.Parse(apiBase(connection))
 	if err != nil || parsed.Host == "" || parsed.User != nil {
 		return permanent("endpoint_invalid", "valid Discord endpoint is required")
 	}
-	if parsed.Scheme == "http" && isLoopback(parsed.Hostname()) {
-		return nil
-	}
 	path := strings.TrimRight(parsed.EscapedPath(), "/")
-	if parsed.Scheme != "https" || !strings.EqualFold(parsed.Hostname(), "discord.com") || path != "/api/v10" {
+	loopback := parsed.Scheme == "http" && isLoopback(parsed.Hostname())
+	if !loopback && (parsed.Scheme != "https" || !strings.EqualFold(parsed.Hostname(), "discord.com") || path != "/api/v10") {
 		return permanent("endpoint_invalid", "official Discord API v10 endpoint or loopback HTTP is required")
 	}
 	if seconds := intValue(connection.Config["timeout_seconds"], 15); seconds < 1 || seconds > 60 {
 		return permanent("timeout_invalid", "timeout_seconds must be between 1 and 60")
+	}
+	if discordConfigBool(connection.Config, "gateway_enabled", false) {
+		if err := validateGatewayURL(config(connection, "gateway_url", defaultGateway)); err != nil {
+			return err
+		}
+		if intents := intValue(connection.Config["gateway_intents"], defaultGatewayIntents); intents < 1 || intents >= 1<<30 {
+			return permanent("gateway_intents_invalid", "gateway_intents must be a positive 30-bit integer")
+		}
+		if seconds := intValue(connection.Config["gateway_receive_seconds"], 30); seconds < 1 || seconds > 60 {
+			return permanent("gateway_receive_seconds_invalid", "gateway_receive_seconds must be between 1 and 60")
+		}
 	}
 	return nil
 }
