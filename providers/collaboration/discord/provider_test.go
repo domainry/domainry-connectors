@@ -53,6 +53,7 @@ type gatewaySession struct {
 	received []connector.WebSocketMessage
 	sent     []connector.WebSocketMessage
 	closed   bool
+	close    connector.WebSocketClose
 }
 
 var errStopGatewayFixture = errors.New("stop gateway fixture")
@@ -92,10 +93,11 @@ func (s *gatewaySession) Receive(ctx context.Context) (connector.WebSocketMessag
 		}
 	}
 }
-func (s *gatewaySession) Close(context.Context) error {
+func (s *gatewaySession) Close(_ context.Context, close connector.WebSocketClose) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closed = true
+	s.close = close
 	return nil
 }
 
@@ -225,6 +227,9 @@ func TestGatewayStreamIdentifiesFiltersBotsAndResumes(t *testing.T) {
 	if len(firstSession.sent) != 1 || !strings.Contains(string(firstSession.sent[0].Data), `"op":2`) || !strings.Contains(string(firstSession.sent[0].Data), `"token":"bot-secret"`) {
 		t.Fatalf("identify=%+v", firstSession.sent)
 	}
+	if firstSession.close.Code != discordGatewayResumeClose || firstSession.close.Reason != "resume" {
+		t.Fatalf("resumable Discord session closed with %+v", firstSession.close)
+	}
 	if len(transport.webSocketRequests) != 1 || strings.Contains(transport.webSocketRequests[0].URL, "bot-secret") || len(transport.webSocketRequests[0].SecretHeaders) != 0 {
 		t.Fatalf("websocket request leaked token=%+v", transport.webSocketRequests)
 	}
@@ -312,6 +317,34 @@ func TestGatewayStreamCancellationInterruptsReceiveAndClosesSession(t *testing.T
 	session.mu.Unlock()
 	if !closed {
 		t.Fatal("gateway session was not closed")
+	}
+}
+
+func TestGatewayHeartbeatUsesJitterAndAFullAcknowledgementWindow(t *testing.T) {
+	interval := 45 * time.Second
+	delay := discordInitialHeartbeatDelay(interval, "discord-primary", time.Date(2026, 11, 18, 8, 1, 3, 0, time.UTC))
+	if delay < interval/20 || delay >= interval*19/20 {
+		t.Fatalf("initial heartbeat delay=%s, want Discord jitter inside the interval", delay)
+	}
+
+	timer := time.NewTimer(time.Hour)
+	defer timer.Stop()
+	started := time.Now()
+	resetDiscordHeartbeatTimer(timer, 20*time.Millisecond)
+	select {
+	case <-timer.C:
+		if elapsed := time.Since(started); elapsed < 15*time.Millisecond {
+			t.Fatalf("heartbeat acknowledgement window fired early after %s", elapsed)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("heartbeat acknowledgement window did not fire")
+	}
+
+	writeContext, cancel := discordGatewayWriteContext(t.Context(), interval)
+	defer cancel()
+	deadline, ok := writeContext.Deadline()
+	if !ok || time.Until(deadline) > 10*time.Second || time.Until(deadline) < 9*time.Second {
+		t.Fatalf("gateway write deadline=%v ok=%v", deadline, ok)
 	}
 }
 

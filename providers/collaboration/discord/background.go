@@ -18,6 +18,7 @@ const (
 	discordGatewayStateVersion = 1
 	defaultGatewayIntents      = 512 | 4096 | 32768
 	discordGatewayMessageLimit = 4 << 20
+	discordGatewayResumeClose  = 4000
 )
 
 type discordGatewayState struct {
@@ -87,8 +88,8 @@ func (p *provider) RunStream(ctx context.Context, request connector.StreamReques
 	messages := make(chan discordGatewayReceive, 1)
 	receiverStarted := false
 	defer func() {
+		closeDiscordGateway(session, state.SessionID != "")
 		cancelSession()
-		closeDiscordGateway(session)
 		if receiverStarted {
 			<-receiveDone
 		}
@@ -104,27 +105,40 @@ func (p *provider) RunStream(ctx context.Context, request connector.StreamReques
 	if err != nil {
 		return err
 	}
-	if err := sendDiscordGatewayStart(ctx, session, state, token, intValue(request.Connection.Config["gateway_intents"], defaultGatewayIntents)); err != nil {
+	writeContext, cancelWrite := discordGatewayWriteContext(ctx, heartbeatInterval)
+	err = sendDiscordGatewayStart(writeContext, session, state, token, intValue(request.Connection.Config["gateway_intents"], defaultGatewayIntents))
+	cancelWrite()
+	if err != nil {
 		return connector.RetryableError("discord.gateway_start_failed", err)
 	}
 
 	receiverStarted = true
 	go receiveDiscordGateway(sessionContext, session, messages, receiveDone)
-	heartbeats := time.NewTicker(heartbeatInterval)
+	heartbeats := time.NewTimer(discordInitialHeartbeatDelay(heartbeatInterval, request.Connection.Key, request.Now))
 	defer heartbeats.Stop()
-	heartbeatAcknowledged := true
+	heartbeatAwaitingAcknowledgement := false
+	sendHeartbeat := func() error {
+		writeContext, cancelWrite := discordGatewayWriteContext(sessionContext, heartbeatInterval)
+		err := sendDiscordHeartbeat(writeContext, session, state.Sequence)
+		cancelWrite()
+		if err != nil {
+			return err
+		}
+		heartbeatAwaitingAcknowledgement = true
+		resetDiscordHeartbeatTimer(heartbeats, heartbeatInterval)
+		return nil
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-heartbeats.C:
-			if !heartbeatAcknowledged {
+			if heartbeatAwaitingAcknowledgement {
 				return connector.RetryableError("discord.gateway_heartbeat_timeout", fmt.Errorf("Discord Gateway heartbeat was not acknowledged"))
 			}
-			if err := sendDiscordHeartbeat(sessionContext, session, state.Sequence); err != nil {
+			if err := sendHeartbeat(); err != nil {
 				return connector.RetryableError("discord.gateway_heartbeat_failed", err)
 			}
-			heartbeatAcknowledged = false
 		case received := <-messages:
 			if received.err != nil {
 				if ctx.Err() != nil {
@@ -151,10 +165,12 @@ func (p *provider) RunStream(ctx context.Context, request connector.StreamReques
 					return err
 				}
 			case 1:
-				if err := sendDiscordHeartbeat(sessionContext, session, state.Sequence); err != nil {
+				// A server-requested heartbeat starts its own full acknowledgement
+				// window. Reusing the old ticker boundary can otherwise declare a
+				// timeout milliseconds after this heartbeat was sent.
+				if err := sendHeartbeat(); err != nil {
 					return connector.RetryableError("discord.gateway_heartbeat_failed", err)
 				}
-				heartbeatAcknowledged = false
 			case 7:
 				return connector.RetryableError("discord.gateway_reconnect_requested", fmt.Errorf("Discord Gateway requested reconnect"))
 			case 9:
@@ -170,10 +186,43 @@ func (p *provider) RunStream(ctx context.Context, request connector.StreamReques
 				}
 				return connector.RetryableError("discord.gateway_session_invalid", fmt.Errorf("Discord Gateway session is invalid"))
 			case 11:
-				heartbeatAcknowledged = true
+				heartbeatAwaitingAcknowledgement = false
 			}
 		}
 	}
+}
+
+func discordGatewayWriteContext(parent context.Context, heartbeatInterval time.Duration) (context.Context, context.CancelFunc) {
+	timeout := 10 * time.Second
+	if half := heartbeatInterval / 2; half > 0 && half < timeout {
+		timeout = half
+	}
+	if timeout < time.Second {
+		timeout = time.Second
+	}
+	return context.WithTimeout(parent, timeout)
+}
+
+func discordInitialHeartbeatDelay(interval time.Duration, connectionKey string, now time.Time) time.Duration {
+	// Discord requires jitter before the first heartbeat. A session-specific
+	// deterministic value avoids a synchronized reconnect herd without relying
+	// on package-global pseudo-random state.
+	seed := uint64(now.UTC().UnixNano())
+	for index := 0; index < len(connectionKey); index++ {
+		seed = (seed ^ uint64(connectionKey[index])) * 1099511628211
+	}
+	permille := int64(50 + seed%900)
+	return time.Duration(int64(interval) * permille / 1000)
+}
+
+func resetDiscordHeartbeatTimer(timer *time.Timer, interval time.Duration) {
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+	timer.Reset(interval)
 }
 
 type discordGatewayReceive struct {
@@ -385,10 +434,17 @@ func discordGatewayURL(base string) string {
 	return parsed.String()
 }
 
-func closeDiscordGateway(session connector.WebSocketSession) {
+func closeDiscordGateway(session connector.WebSocketSession, resumable bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	_ = session.Close(ctx)
+	close := connector.WebSocketClose{Code: 1000}
+	if resumable {
+		// Discord invalidates a resumable session on close codes 1000 and 1001.
+		// An application code keeps the session available for the next fenced
+		// generation to Resume from its last durable sequence.
+		close = connector.WebSocketClose{Code: discordGatewayResumeClose, Reason: "resume"}
+	}
+	_ = session.Close(ctx, close)
 }
 
 func discordConfigBool(values map[string]any, key string, fallback bool) bool {
