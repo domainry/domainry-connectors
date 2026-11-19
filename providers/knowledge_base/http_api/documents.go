@@ -28,21 +28,22 @@ func validDocumentSource(source *PutDocumentSource) bool {
 	if !documentWriteIDPattern.MatchString(source.SourceID) {
 		return false
 	}
-	// A Verdent Knowledge file belongs to the managed source even when it is
-	// not a page projection. Page metadata is therefore optional as one atomic
-	// group: either no page fields are present, or every page field is valid.
-	if source.Title == "" && source.PageID == "" && source.PageVersion == 0 && source.LibraryKind == "" && source.ContentType == "" && len(source.PathSegments) == 0 {
-		return true
+	validTitle := source.Title != "" && utf8.ValidString(source.Title) && len(source.Title) <= 512 &&
+		strings.TrimSpace(source.Title) == source.Title &&
+		!strings.ContainsFunc(source.Title, func(value rune) bool { return unicode.IsControl(value) || value == unicode.ReplacementChar })
+	// A managed library file is not necessarily a page projection. Its original
+	// UTF-8 filename is still valid display metadata even though the parser-facing
+	// transport filename must remain ASCII. Page metadata stays atomic whenever
+	// a page identity is present.
+	if source.PageID == "" && source.PageVersion == 0 && source.LibraryKind == "" && source.ContentType == "" && len(source.PathSegments) == 0 {
+		return source.Title == "" || validTitle
 	}
 	if !documentWriteIDPattern.MatchString(source.PageID) ||
 		source.PageVersion < 1 || source.LibraryKind != "personal" && source.LibraryKind != "shared" ||
-		!validText(source.ContentType, 64) || source.Title == "" || !utf8.ValidString(source.Title) || len(source.Title) > 512 ||
-		strings.TrimSpace(source.Title) != source.Title {
+		!validText(source.ContentType, 64) || !validTitle {
 		return false
 	}
-	if strings.ContainsFunc(source.Title, func(value rune) bool {
-		return unicode.IsControl(value) || value == unicode.ReplacementChar
-	}) || len(source.PathSegments) == 0 || len(source.PathSegments) > 64 {
+	if len(source.PathSegments) == 0 || len(source.PathSegments) > 64 {
 		return false
 	}
 	seen := make(map[string]struct{}, len(source.PathSegments))
@@ -98,8 +99,10 @@ func (p *provider) documentWrite(ctx context.Context, connection connector.Conne
 		if source != nil {
 			query.Set("source", source.Provider)
 			query.Set("source_id", source.SourceID)
-			if source.PageID != "" {
+			if source.Title != "" {
 				query.Set("title", source.Title)
+			}
+			if source.PageID != "" {
 				query.Set("page_id", source.PageID)
 				query.Set("page_version", strconv.FormatInt(source.PageVersion, 10))
 				query.Set("library_kind", source.LibraryKind)

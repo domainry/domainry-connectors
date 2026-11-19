@@ -121,7 +121,7 @@ func TestPutDocumentForwardsTrustedKnowledgeFileSourceWithoutPageMetadata(t *tes
 	if err = json.Unmarshal(r.Payload, &input); err != nil {
 		t.Fatal(err)
 	}
-	input.Source = &PutDocumentSource{Provider: "verdent_knowledge", SourceID: "verdent-main"}
+	input.Source = &PutDocumentSource{Provider: "verdent_knowledge", SourceID: "verdent-main", Title: "客户沟通会录音.mp3"}
 	r.Payload, _ = json.Marshal(input)
 	if _, err = a.Call(t.Context(), r); err != nil {
 		t.Fatal(err)
@@ -130,7 +130,7 @@ func TestPutDocumentForwardsTrustedKnowledgeFileSourceWithoutPageMetadata(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.Query().Get("source") != "verdent_knowledge" || u.Query().Get("source_id") != "verdent-main" || u.Query().Has("page_id") || len(u.Query()) != 4 {
+	if u.Query().Get("source") != "verdent_knowledge" || u.Query().Get("source_id") != "verdent-main" || u.Query().Get("title") != "客户沟通会录音.mp3" || u.Query().Has("page_id") || len(u.Query()) != 5 {
 		t.Fatalf("unexpected managed file query: %v", u.Query())
 	}
 }
