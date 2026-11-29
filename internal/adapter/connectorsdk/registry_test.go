@@ -2,9 +2,12 @@ package connectorsdk
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
 	connector "github.com/domainry/domainry-connector-sdk"
+	"github.com/domainry/domainry-foundation/telemetry"
 )
 
 func TestBuildRegistryValidatesAndFreezesProviderSet(t *testing.T) {
@@ -30,7 +33,22 @@ func TestBuildRegistryValidatesAndFreezesProviderSet(t *testing.T) {
 	if !registry.Frozen() {
 		t.Fatal("Registry is not frozen")
 	}
-	if _, found := registry.Provider("test", "fake"); !found {
+	registered, found := registry.Provider("test", "fake")
+	if !found {
 		t.Fatal("registered Provider is missing")
+	}
+	if _, err := registered.Call(t.Context(), connector.CallRequest{
+		ConnectorKey:   operation.ConnectorKey,
+		ProviderKey:    operation.ProviderKey,
+		OperationKey:   operation.Key,
+		ContractSHA256: operation.ContractSHA256,
+		Mode:           connector.ModeCall,
+		Payload:        json.RawMessage(`{}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	metric := `domainry_library_operation_duration_seconds_count{library="connectors",operation="call",outcome="success"}`
+	if output := telemetry.LibraryOpenMetrics(t.Context()); !strings.Contains(output, metric) {
+		t.Fatalf("Connector registry call did not reach the process-owned library collector:\n%s", output)
 	}
 }
