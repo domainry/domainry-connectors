@@ -33,7 +33,7 @@ func (*transportStub) ExecuteSQL(context.Context, connector.SQLRequest) (connect
 	return connector.SQLResult{}, errors.New("SQL is unavailable")
 }
 
-func TestProviderContractAndWorkspaceCache(t *testing.T) {
+func TestProviderContractAndTenantCache(t *testing.T) {
 	stub := &transportStub{response: connector.HTTPResponse{StatusCode: http.StatusOK, Body: []byte(`{
 		"latitude":35,"longitude":139,"timezone":"Asia/Tokyo",
 		"daily":{"time":["2026-08-12","2026-08-13"],"weather_code":[1,2],"temperature_2m_max":[30,31],"temperature_2m_min":[22,23],"precipitation_sum":[0,1],"rain_sum":[0,1],"snowfall_sum":[0,0]}
@@ -49,12 +49,12 @@ func TestProviderContractAndWorkspaceCache(t *testing.T) {
 	implementation.now = func() time.Time { return time.Date(2026, 8, 12, 0, 0, 0, 0, time.UTC) }
 	input := GetDailyInput{Latitude: float64Pointer(35), Longitude: float64Pointer(139), StartDate: "2026-08-12", EndDate: "2026-08-13", Timezone: "Asia/Tokyo"}
 	payload, _ := json.Marshal(input)
-	for _, workspace := range []string{"store-a", "store-a", "store-b"} {
+	for _, tenant := range []string{"store-a", "store-a", "store-b"} {
 		result, callErr := adapter.Call(t.Context(), connector.CallRequest{
 			ConnectorKey: ConnectorKey, ProviderKey: ProviderKey, OperationKey: GetDaily.Key,
 			ContractSHA256: GetDaily.ContractSHA256, Mode: connector.ModeCall,
 			Connection: connector.Connection{Key: "weather", Config: map[string]any{"base_url": "http://127.0.0.1", "cache_ttl_seconds": 300}},
-			Payload:    payload, Principal: connector.Principal{WorkspaceID: workspace},
+			Payload:    payload, Principal: connector.Principal{TenantID: tenant},
 		})
 		if callErr != nil {
 			t.Fatal(callErr)

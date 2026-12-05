@@ -86,7 +86,7 @@ func (s *mailSession) list(ctx context.Context, r mail.PageRequest, query string
 	var out mail.MessagesPage
 	q := url.Values{"maxResults": {strconv.Itoa(r.PageSize())}, "includeSpamTrash": {"false"}, "fields": {"messages(id,threadId),nextPageToken,resultSizeEstimate"}}
 	set(q, "q", query)
-	scope := mailpaging.Scope(s.connection.WorkspaceID, s.connection.Key, gmailBase(s.connection), q.Encode())
+	scope := mailpaging.Scope(s.connection.TenantID, s.connection.Key, gmailBase(s.connection), q.Encode())
 	cursor, err := mailpaging.Decode(scope, r.Cursor)
 	if err != nil {
 		return out, permanent("mail.invalid_cursor", "invalid mail continuation")

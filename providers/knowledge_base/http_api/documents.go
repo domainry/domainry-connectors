@@ -67,7 +67,7 @@ func validDocumentSource(source *PutDocumentSource) bool {
 
 func (p *provider) documentWrite(ctx context.Context, connection connector.Connection, secrets map[string]string, principal connector.Principal, method, id, filename string, source *PutDocumentSource, content io.Reader, contentLength int64, contentSHA256, requestRef string) (connector.TypedResult[Output], error) {
 	var zero connector.TypedResult[Output]
-	if !principal.IsAuthenticated || !validText(principal.UserID, 255) || connection.WorkspaceID == "" || principal.WorkspaceID != connection.WorkspaceID {
+	if !principal.IsAuthenticated || !validText(principal.UserID, 255) || connection.TenantID == "" || principal.TenantID != connection.TenantID {
 		return zero, permanent("access_denied")
 	}
 	base, _, kb, err := settings(connection)

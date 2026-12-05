@@ -17,7 +17,7 @@ import (
 func backgroundConnection() connector.Connection {
 	value := oauthConnection()
 	value.Key = "feishu-sales-a"
-	value.WorkspaceID = "workspace-a"
+	value.TenantID = "tenant-a"
 	value.Status = "active"
 	value.Config["calendar_sync_enabled"] = true
 	value.Config["calendar_subscription_enabled"] = true
@@ -60,7 +60,7 @@ func TestCalendarBackgroundHistoryDeltaSubscriptionAndCleanup(t *testing.T) {
 	request := connector.BackgroundRequest{
 		TaskKey: feishuCalendarSyncTaskKey, StateVersion: feishuCalendarStateVersion, Connection: connection,
 		State: json.RawMessage(`{}`), Secrets: map[string]string{"access_token": "token"}, Now: now,
-		Principal: connector.Principal{IsAuthenticated: true, WorkspaceID: connection.WorkspaceID},
+		Principal: connector.Principal{IsAuthenticated: true, TenantID: connection.TenantID},
 	}
 	result, err := processor.ProcessBackground(t.Context(), request)
 	if err != nil || len(result.Events) != 1 || result.Events[0].EventType != "feishu.calendar.event.discovered" || result.NextDueAt != now.Add(900*time.Second) {
@@ -82,7 +82,7 @@ func TestCalendarBackgroundHistoryDeltaSubscriptionAndCleanup(t *testing.T) {
 	subscription, err := processor.ProcessBackground(t.Context(), connector.BackgroundRequest{
 		TaskKey: feishuCalendarSubscriptionTaskKey, StateVersion: feishuCalendarStateVersion, Connection: connection,
 		State: json.RawMessage(`{}`), Secrets: map[string]string{"access_token": "token"}, Now: now,
-		Principal: connector.Principal{IsAuthenticated: true, WorkspaceID: connection.WorkspaceID},
+		Principal: connector.Principal{IsAuthenticated: true, TenantID: connection.TenantID},
 	})
 	if err != nil || subscription.NextDueAt != now.Add(24*time.Hour) || !strings.Contains(string(subscription.State), `"subscribed":true`) || !strings.Contains(transport.requests[9].URL, "/events/subscription") {
 		t.Fatalf("subscription=%+v request=%+v err=%v", subscription, transport.requests[9], err)
@@ -106,7 +106,7 @@ func TestCalendarBackgroundTreatsDeletedDetailAsCancelled(t *testing.T) {
 	result, err := adapter.(connector.BackgroundProcessor).ProcessBackground(t.Context(), connector.BackgroundRequest{
 		TaskKey: feishuCalendarSyncTaskKey, StateVersion: feishuCalendarStateVersion, Connection: connection,
 		State: json.RawMessage(`{}`), Secrets: map[string]string{"access_token": "token"}, Now: time.Date(2026, 9, 26, 0, 0, 0, 0, time.UTC),
-		Principal: connector.Principal{IsAuthenticated: true, WorkspaceID: connection.WorkspaceID},
+		Principal: connector.Principal{IsAuthenticated: true, TenantID: connection.TenantID},
 	})
 	if err != nil || len(result.Events) != 1 || result.Events[0].EventType != "feishu.calendar.event.cancelled" || !strings.Contains(string(result.Events[0].Payload), `"status":"cancelled"`) {
 		t.Fatalf("result=%+v err=%v", result, err)
@@ -124,7 +124,7 @@ func TestCalendarBackgroundDoesNotFetchDetailForListedCancellation(t *testing.T)
 	result, err := adapter.(connector.BackgroundProcessor).ProcessBackground(t.Context(), connector.BackgroundRequest{
 		TaskKey: feishuCalendarSyncTaskKey, StateVersion: feishuCalendarStateVersion, Connection: connection,
 		State: json.RawMessage(`{}`), Secrets: map[string]string{"access_token": "token"}, Now: time.Date(2026, 9, 26, 0, 0, 0, 0, time.UTC),
-		Principal: connector.Principal{IsAuthenticated: true, WorkspaceID: connection.WorkspaceID},
+		Principal: connector.Principal{IsAuthenticated: true, TenantID: connection.TenantID},
 	})
 	if err != nil || len(result.Events) != 1 || result.Events[0].EventType != "feishu.calendar.event.cancelled" || len(transport.requests) != 1 {
 		t.Fatalf("result=%+v requests=%d err=%v", result, len(transport.requests), err)

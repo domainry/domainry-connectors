@@ -118,14 +118,14 @@ func (p *provider) mailMutationResult(raw connector.TypedResult[Response], updat
 }
 
 func validateWriteEnvelope(connection connector.Connection, requestRef string) error {
-	if strings.TrimSpace(connection.WorkspaceID) == "" || strings.TrimSpace(connection.Key) == "" || requestRef == "" || strings.TrimSpace(requestRef) != requestRef || len(requestRef) > 2048 || !utf8.ValidString(requestRef) || strings.ContainsFunc(requestRef, unicode.IsControl) {
+	if strings.TrimSpace(connection.TenantID) == "" || strings.TrimSpace(connection.Key) == "" || requestRef == "" || strings.TrimSpace(requestRef) != requestRef || len(requestRef) > 2048 || !utf8.ValidString(requestRef) || strings.ContainsFunc(requestRef, unicode.IsControl) {
 		return permanent("mail.write_identity_required", "mail write requires a trusted connection and request reference")
 	}
 	return nil
 }
 
 func writeCorrelation(connection connector.Connection, requestRef, operation, target string) string {
-	raw, _ := json.Marshal([]string{ConnectorKey, ProviderKey, connection.WorkspaceID, connection.Key, requestRef, operation, target})
+	raw, _ := json.Marshal([]string{ConnectorKey, ProviderKey, connection.TenantID, connection.Key, requestRef, operation, target})
 	digest := sha256.Sum256(raw)
 	return hex.EncodeToString(digest[:])
 }

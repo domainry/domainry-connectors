@@ -45,7 +45,7 @@ func (*recordingTransport) ExecuteSQL(context.Context, connector.SQLRequest) (co
 
 func connection() connector.Connection {
 	return connector.Connection{
-		Key: "feishu-mail-user", WorkspaceID: "workspace-a", ConnectorKey: ConnectorKey, ProviderKey: ProviderKey,
+		Key: "feishu-mail-user", TenantID: "tenant-a", ConnectorKey: ConnectorKey, ProviderKey: ProviderKey,
 		Status: "active",
 		Config: map[string]any{"mailbox_id": "me", "base_url": "http://localhost:8080", "oauth_base_url": "http://localhost:8080"},
 	}
@@ -210,7 +210,7 @@ func TestMailWriteReconciliationReadsSentFolderByStableMessageID(t *testing.T) {
 	result, err := adapter.(connector.Reconciler).Reconcile(t.Context(), connector.ReconcileRequest{
 		ConnectorKey: ConnectorKey, ProviderKey: ProviderKey, OperationKey: mailwrite.SendOperationKey,
 		ContractSHA256: mailwrite.OperationSHA256(mailwrite.SendOperationKey), Connection: connection(), RequestRef: requestRef,
-		Payload: payload, Secrets: map[string]string{"access_token": "private-token"}, Principal: connector.Principal{IsAuthenticated: true, WorkspaceID: "workspace-a"},
+		Payload: payload, Secrets: map[string]string{"access_token": "private-token"}, Principal: connector.Principal{IsAuthenticated: true, TenantID: "tenant-a"},
 	})
 	if err != nil || result.Validate() != nil || result.Outcome != connector.ReconciliationSucceeded || result.Result == nil {
 		t.Fatalf("result=%+v err=%v", result, err)
@@ -284,7 +284,7 @@ func TestBackgroundSyncPagesInboxAndEmitsNormalizedIdempotentEvent(t *testing.T)
 	now := time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC)
 	result, err := processor.ProcessBackground(t.Context(), connector.BackgroundRequest{
 		TaskKey: mailSyncTaskKey, StateVersion: mailSyncVersion, Connection: connection(), State: json.RawMessage(`{}`),
-		Secrets: map[string]string{"access_token": "token"}, Now: now, Principal: connector.Principal{IsAuthenticated: true, WorkspaceID: "workspace-a"},
+		Secrets: map[string]string{"access_token": "token"}, Now: now, Principal: connector.Principal{IsAuthenticated: true, TenantID: "tenant-a"},
 	})
 	if err != nil || result.Validate() != nil || len(result.Events) != 1 || result.Events[0].ExternalID != "feishu_mail:feishu-mail-user:message:mail-1" || result.Events[0].EventType != "feishu_mail.message.received" || !strings.Contains(string(result.State), `"folder":"SENT"`) || !result.NextDueAt.Equal(now.Add(5*time.Second)) {
 		t.Fatalf("result=%+v err=%v", result, err)
@@ -313,7 +313,7 @@ func TestBackgroundBootstrapCompletionPersistsCountAndBecomesReady(t *testing.T)
 	result, err := processor.ProcessBackground(t.Context(), connector.BackgroundRequest{
 		TaskKey: mailSyncTaskKey, StateVersion: mailSyncVersion, Connection: connection(),
 		State:   json.RawMessage(`{"account_email":"me@example.test","folder":"SENT","bootstrap_processed":20}`),
-		Secrets: map[string]string{"access_token": "token"}, Now: now, Principal: connector.Principal{IsAuthenticated: true, WorkspaceID: "workspace-a"},
+		Secrets: map[string]string{"access_token": "token"}, Now: now, Principal: connector.Principal{IsAuthenticated: true, TenantID: "tenant-a"},
 	})
 	if err != nil || result.Validate() != nil || result.Progress == nil || result.Progress.Phase != "ready" || result.Progress.CompletedUnits != 21 || !result.Progress.InitializationComplete || !strings.Contains(string(result.State), `"ready":true`) {
 		t.Fatalf("result=%+v err=%v", result, err)
@@ -333,7 +333,7 @@ func TestBackgroundBootstrapDoesNotStopAtAnArbitraryHistoryCutoff(t *testing.T) 
 	processor := adapter.(connector.BackgroundProcessor)
 	result, err := processor.ProcessBackground(t.Context(), connector.BackgroundRequest{
 		TaskKey: mailSyncTaskKey, StateVersion: mailSyncVersion, Connection: connection(), State: json.RawMessage(`{}`),
-		Secrets: map[string]string{"access_token": "token"}, Now: time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC), Principal: connector.Principal{IsAuthenticated: true, WorkspaceID: "workspace-a"},
+		Secrets: map[string]string{"access_token": "token"}, Now: time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC), Principal: connector.Principal{IsAuthenticated: true, TenantID: "tenant-a"},
 	})
 	if err != nil || len(result.Events) != 1 || !strings.Contains(string(result.State), `"page_token":"next"`) || !strings.Contains(string(result.State), `"folder":"INBOX"`) {
 		t.Fatalf("old history was not emitted and paged: result=%+v err=%v", result, err)
@@ -354,7 +354,7 @@ func TestBackgroundSubscriptionChecksThenSubscribes(t *testing.T) {
 	now := time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC)
 	result, err := processor.ProcessBackground(t.Context(), connector.BackgroundRequest{
 		TaskKey: mailSubscriptionTaskKey, StateVersion: mailSyncVersion, Connection: connection(), State: json.RawMessage(`{}`),
-		Secrets: map[string]string{"access_token": "token"}, Now: now, Principal: connector.Principal{IsAuthenticated: true, WorkspaceID: "workspace-a"},
+		Secrets: map[string]string{"access_token": "token"}, Now: now, Principal: connector.Principal{IsAuthenticated: true, TenantID: "tenant-a"},
 	})
 	if err != nil || result.Validate() != nil || !result.NextDueAt.Equal(now.Add(24*time.Hour)) || len(transport.requests) != 2 || !strings.HasSuffix(transport.requests[1].URL, "/event/subscribe") {
 		t.Fatalf("result=%+v requests=%+v err=%v", result, transport.requests, err)

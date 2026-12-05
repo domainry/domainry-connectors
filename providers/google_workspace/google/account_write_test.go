@@ -21,7 +21,7 @@ import (
 
 func accountWriteConnection() connector.Connection {
 	c := validConnection()
-	c.WorkspaceID = "workspace"
+	c.TenantID = "tenant"
 	c.Key = "google-account"
 	return c
 }

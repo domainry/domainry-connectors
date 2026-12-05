@@ -148,7 +148,7 @@ func (p *provider) fetch(ctx context.Context, request connector.TypedRequest[Get
 	if err != nil {
 		return GetDailyOutput{}, "", err
 	}
-	cacheKey := strings.Join([]string{request.Principal.WorkspaceID, request.Connection.Key, strconv.FormatFloat(latitude, 'f', 6, 64), strconv.FormatFloat(longitude, 'f', 6, 64), start, end, timezone}, "|")
+	cacheKey := strings.Join([]string{request.Principal.TenantID, request.Connection.Key, strconv.FormatFloat(latitude, 'f', 6, 64), strconv.FormatFloat(longitude, 'f', 6, 64), start, end, timezone}, "|")
 	ttl := time.Duration(configInt(request.Connection.Config, 300, "cache_ttl_seconds")) * time.Second
 	if ttl > 0 {
 		p.mu.Lock()

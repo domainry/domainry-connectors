@@ -76,7 +76,7 @@ type calendarCursor struct {
 }
 
 func (s *calendarSession) cursorScope(endpoint string, base url.Values, zone string) string {
-	b, _ := json.Marshal([]string{s.connection.WorkspaceID, s.connection.Key, endpoint, base.Encode(), zone})
+	b, _ := json.Marshal([]string{s.connection.TenantID, s.connection.Key, endpoint, base.Encode(), zone})
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }

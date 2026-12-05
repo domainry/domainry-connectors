@@ -148,7 +148,7 @@ func TestOutlookDeltaCursorRejectsForeignOriginAndFolder(t *testing.T) {
 func outlookBackgroundConnection() connector.Connection {
 	connection := validConnection()
 	connection.Key = "outlook-a"
-	connection.WorkspaceID = "workspace-a"
+	connection.TenantID = "tenant-a"
 	connection.ConnectorKey = ConnectorKey
 	connection.ProviderKey = ProviderKey
 	connection.Status = "active"

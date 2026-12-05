@@ -12,7 +12,7 @@ import (
 )
 
 func validateWriteEnvelope(c connector.Connection, ref string) error {
-	if strings.TrimSpace(c.WorkspaceID) == "" || strings.TrimSpace(c.Key) == "" || ref == "" || strings.TrimSpace(ref) != ref || len(ref) > 2048 || !utf8.ValidString(ref) || strings.ContainsFunc(ref, unicode.IsControl) {
+	if strings.TrimSpace(c.TenantID) == "" || strings.TrimSpace(c.Key) == "" || ref == "" || strings.TrimSpace(ref) != ref || len(ref) > 2048 || !utf8.ValidString(ref) || strings.ContainsFunc(ref, unicode.IsControl) {
 		return permanent("write.identity_required", "account write requires a trusted connection and request reference")
 	}
 	return nil
@@ -22,7 +22,7 @@ func validateWriteEnvelope(c connector.Connection, ref string) error {
 // Google event ID nor an RFC Message-ID promises deduplication or permits replay.
 // Integration owns the durable claim and exact parameter fingerprint.
 func writeCorrelation(c connector.Connection, ref, operation, target string) string {
-	b, _ := json.Marshal([]string{ConnectorKey, ProviderKey, c.WorkspaceID, c.Key, ref, operation, target})
+	b, _ := json.Marshal([]string{ConnectorKey, ProviderKey, c.TenantID, c.Key, ref, operation, target})
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }

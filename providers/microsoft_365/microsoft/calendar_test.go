@@ -260,7 +260,7 @@ func TestCalendarCursorBoundToAccountWindowAndSelection(t *testing.T) {
 			case "account":
 				connection.Key = "other"
 			case "workspace":
-				connection.WorkspaceID = "other"
+				connection.TenantID = "other"
 			case "malformed":
 				next.Cursor = "https://attacker.example"
 			case "forged-query":

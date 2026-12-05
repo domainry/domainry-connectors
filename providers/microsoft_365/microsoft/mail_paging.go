@@ -9,7 +9,7 @@ import (
 )
 
 func mailCursorScope(c connector.Connection, endpoint string, base url.Values) string {
-	return mailpaging.Scope(c.WorkspaceID, c.Key, endpoint, base.Encode())
+	return mailpaging.Scope(c.TenantID, c.Key, endpoint, base.Encode())
 }
 func mailPagingValues(base, q url.Values) bool {
 	for key, values := range base {

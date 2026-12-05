@@ -17,7 +17,7 @@ import (
 
 func writeConnection() connector.Connection {
 	c := validConnection()
-	c.WorkspaceID = "workspace"
+	c.TenantID = "tenant"
 	c.Key = "account"
 	return c
 }

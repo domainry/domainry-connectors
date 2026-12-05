@@ -25,13 +25,13 @@ tool aliases. It does not import a Python/TypeScript SDK or start a sidecar.
 ```json
 {
   "key": "slack_tools",
-  "workspace_id": "workspace_1",
+  "tenant_id": "tenant_1",
   "connector_key": "saas_tool",
   "provider_key": "composio",
   "config": {
     "base_url": "https://backend.composio.dev",
     "connected_account_id": "ca_REPLACE_WITH_ACCOUNT_ID",
-    "user_id": "workspace_1:owner_1",
+    "user_id": "tenant_1:owner_1",
     "toolkit": "slack",
     "timeout_seconds": 60,
     "tools": {

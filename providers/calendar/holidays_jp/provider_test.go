@@ -27,7 +27,7 @@ func (*recordingTransport) ExecuteSQL(context.Context, connector.SQLRequest) (co
 	return connector.SQLResult{}, errors.New("unexpected SQL")
 }
 
-func TestProviderPreservesTypedFactorContractAndWorkspaceCache(t *testing.T) {
+func TestProviderPreservesTypedFactorContractAndTenantCache(t *testing.T) {
 	transport := &recordingTransport{response: connector.HTTPResponse{
 		StatusCode: http.StatusOK,
 		Headers:    map[string][]string{"Last-Modified": {"Wed, 11 Feb 2026 00:00:00 GMT"}},
@@ -44,7 +44,7 @@ func TestProviderPreservesTypedFactorContractAndWorkspaceCache(t *testing.T) {
 	request := connector.CallRequest{
 		ConnectorKey: ConnectorKey, ProviderKey: ProviderKey, OperationKey: ListFactors.Key,
 		ContractSHA256: ListFactors.ContractSHA256, Mode: connector.ModeCall, Connection: connection,
-		Payload: payload, Principal: connector.Principal{WorkspaceID: "workspace-a"},
+		Payload: payload, Principal: connector.Principal{TenantID: "tenant-a"},
 	}
 	first, err := adapter.Call(t.Context(), request)
 	if err != nil || !strings.Contains(string(first.Payload), `"provider_status":"live"`) || !strings.Contains(string(first.Payload), `"name":"建国記念の日"`) {
@@ -54,14 +54,14 @@ func TestProviderPreservesTypedFactorContractAndWorkspaceCache(t *testing.T) {
 	if err != nil || !strings.Contains(string(second.Payload), `"provider_status":"cache_hit"`) || !strings.HasPrefix(second.ResponseRef, "cache:sha256:") {
 		t.Fatalf("second=%s ref=%q error=%v", second.Payload, second.ResponseRef, err)
 	}
-	request.Principal.WorkspaceID = "workspace-b"
+	request.Principal.TenantID = "tenant-b"
 	if _, err := adapter.Call(t.Context(), request); err != nil {
 		t.Fatal(err)
 	}
 	if transport.calls != 2 {
-		t.Fatalf("transport calls=%d, want one per workspace", transport.calls)
+		t.Fatalf("transport calls=%d, want one per tenant", transport.calls)
 	}
-	probe, err := adapter.(connector.ConnectionTester).TestConnection(t.Context(), connector.TestConnectionRequest{Connection: connection, Principal: connector.Principal{WorkspaceID: "workspace-a"}})
+	probe, err := adapter.(connector.ConnectionTester).TestConnection(t.Context(), connector.TestConnectionRequest{Connection: connection, Principal: connector.Principal{TenantID: "tenant-a"}})
 	if err != nil || !probe.Connected {
 		t.Fatalf("probe=%+v error=%v", probe, err)
 	}

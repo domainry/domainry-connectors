@@ -26,7 +26,7 @@
       "config_fields":[
         {"key":"base_url","name":"Base URL","description":"HTTPS Open-Meteo endpoint or loopback acceptance endpoint.","i18n":{"en-US":{"name":"Base URL","description":"HTTPS Open-Meteo endpoint or loopback acceptance endpoint."},"zh-CN":{"name":"基础地址","description":"Open-Meteo HTTPS 地址或本地验收地址。"}},"type":"text","required":true,"default":"https://api.open-meteo.com","validation":{"max_length":2048,"pattern":"^https?://"}},
         {"key":"timeout_seconds","name":"Timeout seconds","description":"Maximum duration of one Provider request.","i18n":{"en-US":{"name":"Timeout seconds","description":"Maximum duration of one Provider request."},"zh-CN":{"name":"超时秒数","description":"单次 Provider 请求最长时间。"}},"type":"integer","default":15,"validation":{"min":1,"max":60}},
-        {"key":"cache_ttl_seconds","name":"Cache TTL seconds","description":"Workspace-scoped response cache lifetime.","i18n":{"en-US":{"name":"Cache TTL seconds","description":"Workspace-scoped response cache lifetime."},"zh-CN":{"name":"缓存秒数","description":"工作区隔离的响应缓存时间。"}},"type":"integer","default":300,"validation":{"min":0,"max":3600}}
+        {"key":"cache_ttl_seconds","name":"Cache TTL seconds","description":"Tenant-scoped response cache lifetime.","i18n":{"en-US":{"name":"Cache TTL seconds","description":"Tenant-scoped response cache lifetime."},"zh-CN":{"name":"缓存秒数","description":"租户隔离的响应缓存时间。"}},"type":"integer","default":300,"validation":{"min":0,"max":3600}}
       ],"secret_fields":[]
     },
     {

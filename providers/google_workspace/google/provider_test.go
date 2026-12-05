@@ -201,14 +201,14 @@ func TestGmailBackgroundSyncOwnsCursorAndProjectsEvents(t *testing.T) {
 	}
 	processor := adapter.(connector.BackgroundProcessor)
 	connection := validConnection()
-	connection.Key, connection.WorkspaceID, connection.ConnectorKey, connection.ProviderKey, connection.Status = "gmail", "workspace", ConnectorKey, ProviderKey, "active"
+	connection.Key, connection.TenantID, connection.ConnectorKey, connection.ProviderKey, connection.Status = "gmail", "workspace", ConnectorKey, ProviderKey, "active"
 	connection.Config["gmail_ingest_enabled"] = true
 	tasks := processor.BackgroundTasks(connection)
 	if len(tasks) != 1 || tasks[0].Key != gmailSyncTaskKey {
 		t.Fatalf("tasks=%#v", tasks)
 	}
 	connection.Config["gmail_pubsub_project_id"] = "project-a"
-	result, err := processor.ProcessBackground(t.Context(), connector.BackgroundRequest{TaskKey: gmailSyncTaskKey, StateVersion: 2, Connection: connection, State: json.RawMessage(`{"account_email":"person@example.test","history_id":"10"}`), Secrets: map[string]string{"access_token": "token"}, Now: time.Date(2026, 8, 24, 0, 0, 0, 0, time.UTC), Principal: connector.Principal{IsAuthenticated: true, WorkspaceID: "workspace"}})
+	result, err := processor.ProcessBackground(t.Context(), connector.BackgroundRequest{TaskKey: gmailSyncTaskKey, StateVersion: 2, Connection: connection, State: json.RawMessage(`{"account_email":"person@example.test","history_id":"10"}`), Secrets: map[string]string{"access_token": "token"}, Now: time.Date(2026, 8, 24, 0, 0, 0, 0, time.UTC), Principal: connector.Principal{IsAuthenticated: true, TenantID: "tenant"}})
 	if err != nil || result.Validate() != nil || len(result.Events) != 1 || result.Events[0].EventType != "gmail.message.received" || len(result.Observations) != 1 || result.Observations[0].Key != gmailHistoryMessagesAddedObservationKey || result.Observations[0].Value != 1 || !strings.Contains(string(result.State), `"history_id":"12"`) || !result.NextDueAt.Equal(time.Date(2026, 8, 24, 1, 0, 0, 0, time.UTC)) {
 		t.Fatalf("result=%+v err=%v validation=%v", result, err, result.Validate())
 	}
@@ -238,12 +238,12 @@ func TestGmailBackgroundSyncProjectsSentLabelTransition(t *testing.T) {
 		t.Fatal(err)
 	}
 	connection := validConnection()
-	connection.Key, connection.WorkspaceID, connection.ConnectorKey, connection.ProviderKey, connection.Status = "gmail", "workspace", ConnectorKey, ProviderKey, "active"
+	connection.Key, connection.TenantID, connection.ConnectorKey, connection.ProviderKey, connection.Status = "gmail", "workspace", ConnectorKey, ProviderKey, "active"
 	result, err := adapter.(connector.BackgroundProcessor).ProcessBackground(t.Context(), connector.BackgroundRequest{
 		TaskKey: gmailSyncTaskKey, StateVersion: 2, Connection: connection,
 		State:   json.RawMessage(`{"account_email":"person@example.test","history_id":"10"}`),
 		Secrets: map[string]string{"access_token": "token"}, Now: time.Date(2026, 8, 24, 0, 0, 0, 0, time.UTC),
-		Principal: connector.Principal{IsAuthenticated: true, WorkspaceID: "workspace"},
+		Principal: connector.Principal{IsAuthenticated: true, TenantID: "tenant"},
 	})
 	if err != nil || result.Validate() != nil || len(result.Events) != 1 || result.Events[0].ExternalID != "gmail:gmail:message:sent-1" {
 		t.Fatalf("result=%+v err=%v validation=%v", result, err, result.Validate())
@@ -274,11 +274,11 @@ func TestGmailBackgroundSyncReportsExpiredHistoryCursor(t *testing.T) {
 		t.Fatal(err)
 	}
 	connection := validConnection()
-	connection.Key, connection.WorkspaceID, connection.ConnectorKey, connection.ProviderKey, connection.Status = "gmail", "workspace", ConnectorKey, ProviderKey, "active"
+	connection.Key, connection.TenantID, connection.ConnectorKey, connection.ProviderKey, connection.Status = "gmail", "workspace", ConnectorKey, ProviderKey, "active"
 	connection.Config["gmail_ingest_enabled"], connection.Config["gmail_pubsub_project_id"] = true, "project-a"
 	result, err := adapter.(connector.BackgroundProcessor).ProcessBackground(t.Context(), connector.BackgroundRequest{
 		TaskKey: gmailSyncTaskKey, StateVersion: 2, Connection: connection, State: json.RawMessage(`{"account_email":"person@example.test","history_id":"10"}`),
-		Secrets: map[string]string{"access_token": "token"}, Now: time.Date(2026, 9, 29, 0, 0, 0, 0, time.UTC), Principal: connector.Principal{IsAuthenticated: true, WorkspaceID: "workspace"},
+		Secrets: map[string]string{"access_token": "token"}, Now: time.Date(2026, 9, 29, 0, 0, 0, 0, time.UTC), Principal: connector.Principal{IsAuthenticated: true, TenantID: "tenant"},
 	})
 	if err != nil || result.Validate() != nil || len(result.Observations) != 1 || result.Observations[0].Key != gmailHistoryCursorExpiredObservationKey || result.Observations[0].Value != 1 || !strings.Contains(string(result.State), `"history_id":"20"`) {
 		t.Fatalf("result=%+v err=%v validation=%v", result, err, result.Validate())
@@ -314,11 +314,11 @@ func TestGmailBootstrapTraversesHistoricalPagesBeforeAdvancingHistoryCursor(t *t
 		t.Fatal(err)
 	}
 	connection := validConnection()
-	connection.Key, connection.WorkspaceID, connection.ConnectorKey, connection.ProviderKey, connection.Status = "gmail", "workspace", ConnectorKey, ProviderKey, "active"
+	connection.Key, connection.TenantID, connection.ConnectorKey, connection.ProviderKey, connection.Status = "gmail", "workspace", ConnectorKey, ProviderKey, "active"
 	connection.Config["gmail_ingest_enabled"], connection.Config["gmail_ingest_bootstrap"] = true, true
 	request := connector.BackgroundRequest{
 		TaskKey: gmailSyncTaskKey, StateVersion: 2, Connection: connection, State: json.RawMessage(`{}`),
-		Secrets: map[string]string{"access_token": "token"}, Now: time.Date(2026, 9, 26, 0, 0, 0, 0, time.UTC), Principal: connector.Principal{IsAuthenticated: true, WorkspaceID: "workspace"},
+		Secrets: map[string]string{"access_token": "token"}, Now: time.Date(2026, 9, 26, 0, 0, 0, 0, time.UTC), Principal: connector.Principal{IsAuthenticated: true, TenantID: "tenant"},
 	}
 	first, err := adapter.(connector.BackgroundProcessor).ProcessBackground(t.Context(), request)
 	if err != nil || len(first.Events) != 1 || !strings.Contains(string(first.State), `"bootstrap_history_id":"20"`) || !strings.Contains(string(first.State), `"bootstrap_page_token":"p2"`) || strings.Contains(string(first.State), `"history_id":"20"`) {
@@ -363,13 +363,13 @@ func TestGmailWatchUsesOneSharedTopicWithoutPullingSubscription(t *testing.T) {
 		t.Fatal(err)
 	}
 	connection := validConnection()
-	connection.Key, connection.WorkspaceID, connection.ConnectorKey, connection.ProviderKey, connection.Status = "gmail", "workspace", ConnectorKey, ProviderKey, "active"
+	connection.Key, connection.TenantID, connection.ConnectorKey, connection.ProviderKey, connection.Status = "gmail", "workspace", ConnectorKey, ProviderKey, "active"
 	connection.Config["gmail_ingest_enabled"] = true
 	connection.Config["gmail_pubsub_project_id"] = "project-a"
 	connection.Config["gmail_pubsub_topic_id"] = "domainry-gmail-events"
 	result, err := adapter.(connector.BackgroundProcessor).ProcessBackground(t.Context(), connector.BackgroundRequest{
 		TaskKey: gmailWatchTaskKey, StateVersion: 2, Connection: connection, State: json.RawMessage(`{}`),
-		Secrets: map[string]string{"access_token": "token"}, Now: now, Principal: connector.Principal{IsAuthenticated: true, WorkspaceID: "workspace"},
+		Secrets: map[string]string{"access_token": "token"}, Now: now, Principal: connector.Principal{IsAuthenticated: true, TenantID: "tenant"},
 	})
 	if err != nil || result.Validate() != nil || len(transport.requests) != 1 {
 		t.Fatalf("result=%+v requests=%d err=%v", result, len(transport.requests), err)
@@ -391,7 +391,7 @@ func TestGmailWatchUsesOneSharedTopicWithoutPullingSubscription(t *testing.T) {
 	}
 
 	transport.requests = nil
-	updates, err := adapter.(connector.BackgroundCleanupProcessor).CleanupBackground(t.Context(), connection, map[string]string{"access_token": "token"}, now, connector.Principal{IsAuthenticated: true, WorkspaceID: "workspace"})
+	updates, err := adapter.(connector.BackgroundCleanupProcessor).CleanupBackground(t.Context(), connection, map[string]string{"access_token": "token"}, now, connector.Principal{IsAuthenticated: true, TenantID: "tenant"})
 	if err != nil || len(updates) != 0 || len(transport.requests) != 1 || !strings.HasSuffix(transport.requests[0].URL, "/gmail/v1/users/me/stop") {
 		t.Fatalf("cleanup requests=%#v updates=%v err=%v", transport.requests, updates, err)
 	}

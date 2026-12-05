@@ -198,7 +198,7 @@ func TestDocumentWritesRejectInvalidInputBeforeTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, mutate := range []func(*connector.CallRequest){
-		func(r *connector.CallRequest) { r.Principal.WorkspaceID = "other" },
+		func(r *connector.CallRequest) { r.Principal.TenantID = "other" },
 		func(r *connector.CallRequest) { r.Principal.IsAuthenticated = false },
 		func(r *connector.CallRequest) { r.Secrets = nil },
 		func(r *connector.CallRequest) { r.Connection.Config["kb_id"] = "../foreign" },

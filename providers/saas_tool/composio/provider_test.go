@@ -44,7 +44,7 @@ func (*fakeTransport) ExecuteSQL(context.Context, connector.SQLRequest) (connect
 }
 
 func validConnection() connector.Connection {
-	return connector.Connection{Key: "slack_tools", WorkspaceID: "workspace_1", ConnectorKey: ConnectorKey, ProviderKey: ProviderKey, Config: map[string]any{
+	return connector.Connection{Key: "slack_tools", TenantID: "tenant_1", ConnectorKey: ConnectorKey, ProviderKey: ProviderKey, Config: map[string]any{
 		"connected_account_id": "ca_test", "user_id": "workspace_1:owner_1", "toolkit": "slack", "timeout_seconds": 30,
 		"tools": map[string]toolMapping{
 			"send_message":    {Slug: "SLACK_SEND_MESSAGE", Version: "20260901_00", Effect: "write"},

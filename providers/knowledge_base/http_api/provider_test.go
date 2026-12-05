@@ -55,9 +55,9 @@ func request(op connector.OperationDescriptor, input any) connector.CallRequest 
 	raw, _ := json.Marshal(input)
 	return connector.CallRequest{
 		ConnectorKey: ConnectorKey, ProviderKey: ProviderKey, OperationKey: op.Key, ContractSHA256: op.ContractSHA256, Mode: op.Mode, Payload: raw,
-		Connection: connector.Connection{WorkspaceID: "workspace", Config: map[string]any{"base_url": "https://kb.example.com", "team_id": "team", "kb_id": "bcri"}},
+		Connection: connector.Connection{TenantID: "tenant", Config: map[string]any{"base_url": "https://kb.example.com", "team_id": "team", "kb_id": "bcri"}},
 		Secrets:    map[string]string{"api_key": "private-key"},
-		Principal:  connector.Principal{IsAuthenticated: true, UserID: "user", WorkspaceID: "workspace"},
+		Principal:  connector.Principal{IsAuthenticated: true, UserID: "user", TenantID: "tenant"},
 	}
 }
 
@@ -180,7 +180,7 @@ func TestRejectScopePermissionInjectionAndInvalidConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, mutate := range []func(*connector.CallRequest){
-		func(r *connector.CallRequest) { r.Principal.WorkspaceID = "other" },
+		func(r *connector.CallRequest) { r.Principal.TenantID = "other" },
 		func(r *connector.CallRequest) { r.Principal.IsAuthenticated = false },
 		func(r *connector.CallRequest) {
 			r.Payload = json.RawMessage(`{"query":"q","permission_ids":["admin"]}`)

@@ -40,8 +40,12 @@ github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/domainry/domainry-connector-sdk v0.1.26 h1:plwdOAOolNlfEIjBB0ZbX32a38zT1j+96Ftxze30H1U=
 github.com/domainry/domainry-connector-sdk v0.1.26/go.mod h1:T4KYOw1kLFjuavMliXGeLP9wRSCYDeoRqlDAu4wZ3SI=
+github.com/domainry/domainry-connector-sdk v0.1.27 h1:5Lm/Swsaai8R4IwyepQzHqJ2kkgZLC5PSkN8Cs9emj4=
+github.com/domainry/domainry-connector-sdk v0.1.27/go.mod h1:9IVTMnaLx+x+XCPZRRr25YJBzBgUg6rWOETAWbEpeg0=
 github.com/domainry/domainry-foundation v0.2.33 h1:+/EJ5EmiwVhv90TisqGnVBrsg5cW27TpAzFjmCIpa0I=
 github.com/domainry/domainry-foundation v0.2.33/go.mod h1:gWwPHYvr28OkDqiLnQVCn18YyYd7zZUSVv0d/Q2VjG4=
+github.com/domainry/domainry-foundation v0.2.39 h1:iwAO71BZuDGevYtjjGyhoH7uephzkB1zzpGKLHqC9VE=
+github.com/domainry/domainry-foundation v0.2.39/go.mod h1:v6xy71F8iujYjGxQ5OwfA3Rr0TcVzWi7hYcHPCPU8kk=
 github.com/go-logr/logr v1.2.2/go.mod h1:jdQByPbusPIv2/zmleS9BjJVeZ6kBagPoEUsqbVz/1A=
 github.com/go-logr/logr v1.4.4 h1:tG4xh9yMsRCAiodLVTxyrkzSZ9+o0L1Kg/+cPVcbP/8=
 github.com/go-logr/logr v1.4.4/go.mod h1:9T104GzyrTigFIr8wt5mBrctHMim0Nb2HLGrmQ40KvY=

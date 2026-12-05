@@ -205,7 +205,7 @@ func TestGatewayStreamIdentifiesFiltersBotsAndResumes(t *testing.T) {
 		t.Fatalf("streams=%+v", streams)
 	}
 	firstSink := &gatewayCaptureSink{}
-	err = processor.RunStream(t.Context(), connector.StreamRequest{StreamKey: discordGatewayTaskKey, StateVersion: discordGatewayStateVersion, Connection: current, Secrets: map[string]string{"bot_token": "bot-secret"}, Now: time.Date(2026, 11, 18, 8, 1, 3, 0, time.UTC), Principal: connector.Principal{IsAuthenticated: true, WorkspaceID: "workspace-1"}}, firstSink)
+	err = processor.RunStream(t.Context(), connector.StreamRequest{StreamKey: discordGatewayTaskKey, StateVersion: discordGatewayStateVersion, Connection: current, Secrets: map[string]string{"bot_token": "bot-secret"}, Now: time.Date(2026, 11, 18, 8, 1, 3, 0, time.UTC), Principal: connector.Principal{IsAuthenticated: true, TenantID: "tenant-1"}}, firstSink)
 	if !errors.Is(err, errStopGatewayFixture) {
 		t.Fatalf("stream error=%v", err)
 	}
@@ -241,7 +241,7 @@ func TestGatewayStreamIdentifiesFiltersBotsAndResumes(t *testing.T) {
 	}}
 	transport.session = secondSession
 	secondSink := &gatewayCaptureSink{}
-	err = processor.RunStream(t.Context(), connector.StreamRequest{StreamKey: discordGatewayTaskKey, StateVersion: discordGatewayStateVersion, Connection: current, State: result.State, Secrets: map[string]string{"bot_token": "bot-secret"}, Now: time.Date(2026, 11, 18, 8, 2, 1, 0, time.UTC), Principal: connector.Principal{IsAuthenticated: true, WorkspaceID: "workspace-1"}}, secondSink)
+	err = processor.RunStream(t.Context(), connector.StreamRequest{StreamKey: discordGatewayTaskKey, StateVersion: discordGatewayStateVersion, Connection: current, State: result.State, Secrets: map[string]string{"bot_token": "bot-secret"}, Now: time.Date(2026, 11, 18, 8, 2, 1, 0, time.UTC), Principal: connector.Principal{IsAuthenticated: true, TenantID: "tenant-1"}}, secondSink)
 	if !errors.Is(err, errStopGatewayFixture) || len(secondSink.checkpoints) == 0 {
 		t.Fatalf("checkpoints=%+v err=%v", secondSink.checkpoints, err)
 	}

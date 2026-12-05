@@ -367,7 +367,7 @@ func (p *provider) processGmailWatch(ctx context.Context, request connector.Back
 		if err != nil {
 			return connector.BackgroundResult{SecretUpdates: updates}, err
 		}
-		expiresAt, nextRenewAt, scheduleErr := gmailWatchSchedule(backgroundString(watch, "expiration"), request.Now, request.Connection.WorkspaceID, request.Connection.Key)
+		expiresAt, nextRenewAt, scheduleErr := gmailWatchSchedule(backgroundString(watch, "expiration"), request.Now, request.Connection.TenantID, request.Connection.Key)
 		if scheduleErr != nil {
 			return connector.BackgroundResult{SecretUpdates: updates}, scheduleErr
 		}

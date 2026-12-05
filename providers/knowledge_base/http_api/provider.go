@@ -1,4 +1,4 @@
-// Package httpapi implements workspace-scoped knowledge retrieval and document management.
+// Package httpapi implements tenant-scoped knowledge retrieval and document management.
 package httpapi
 
 import (
@@ -259,7 +259,7 @@ func (p *provider) fetch(ctx context.Context, r connector.TypedRequest[FetchInpu
 
 func (p *provider) request(ctx context.Context, connection connector.Connection, secrets map[string]string, principal connector.Principal, path, resultContent string, body map[string]any) (connector.TypedResult[Output], error) {
 	var result connector.TypedResult[Output]
-	if !principal.IsAuthenticated || !validText(principal.UserID, 255) || connection.WorkspaceID == "" || principal.WorkspaceID != connection.WorkspaceID {
+	if !principal.IsAuthenticated || !validText(principal.UserID, 255) || connection.TenantID == "" || principal.TenantID != connection.TenantID {
 		return result, permanent("access_denied")
 	}
 	base, team, kb, err := settings(connection)

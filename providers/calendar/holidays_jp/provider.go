@@ -147,7 +147,7 @@ func (p *provider) dataset(ctx context.Context, connection connector.Connection,
 	if err != nil {
 		return nil, "", "", "", "", err
 	}
-	cacheKey := principal.WorkspaceID + "|" + connection.Key + "|" + remote.String()
+	cacheKey := principal.TenantID + "|" + connection.Key + "|" + remote.String()
 	ttl := time.Duration(configInt(connection.Config, 3600, "cache_ttl_seconds")) * time.Second
 	if ttl > 0 {
 		p.mu.Lock()
