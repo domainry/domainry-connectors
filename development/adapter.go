@@ -134,7 +134,7 @@ func (a *adapter) Call(ctx context.Context, r sdk.CallRequest) (sdk.CallResult, 
 	}
 	if a.pair == stripe {
 		var params map[string]any
-		if json.Unmarshal(r.Payload, &params) != nil {
+		if json.Unmarshal(r.Payload, &params) != nil || params == nil {
 			return sdk.CallResult{}, denied
 		}
 	} else if err := a.descriptor.ValidateOperationInput(r.OperationKey, r.Payload); err != nil {
@@ -162,6 +162,12 @@ func (a *adapter) Call(ctx context.Context, r sdk.CallRequest) (sdk.CallResult, 
 			return nil, sdk.PermanentError("development."+st.Fault, denied)
 		}
 		if projectOperation(a.pair, r.OperationKey) {
+			p := defaults.projectFor(a.pair)
+			if facts, ok := sdk.DevelopmentProjectionFromContext(ctx); ok && defaults.Project != nil {
+				if err := p.applyProjection(facts, r.Connection); err != nil {
+					return nil, err
+				}
+			}
 			// An explicit sample set makes matching strict for that operation.
 			strict := false
 			for _, x := range st.Samples {
@@ -173,21 +179,6 @@ func (a *adapter) Call(ctx context.Context, r sdk.CallRequest) (sdk.CallResult, 
 			if strict {
 				result, err = st.lookup(r)
 			} else {
-				p := defaults.projectFor(a.pair)
-				if facts, ok := sdk.DevelopmentProjectionFromContext(ctx); ok && defaults.Project != nil {
-					for i, o := range p.Objects {
-						if o.Key != facts.Object {
-							continue
-						}
-						p.Objects = append([]projectObject(nil), p.Objects...)
-						p.Objects[0], p.Objects[i] = p.Objects[i], p.Objects[0]
-						p.facts = facts
-						if facts.Record != "" {
-							p.external = (sdk.DevelopmentTarget{Tenant: r.Connection.TenantID, Connection: r.Connection.Key, Object: o.Key, Record: facts.Record}).ExternalReference()
-						}
-						break
-					}
-				}
 				result, err = st.projectCall(p, r)
 			}
 			if err != nil {

@@ -91,3 +91,24 @@ func TestEmptyFeedbackRequestUsesConnectionResource(t *testing.T) {
 		}
 	}
 }
+
+func TestModelBoundaryAndNestedResponse(t *testing.T) {
+	p := projectData{Key: "demo", Objects: []projectObject{{Key: "order", Name: "Order", Fields: map[string]string{"title": "text", "amount": "integer", "state": "select:new|done"}}}}
+	for _, bad := range []sdk.DevelopmentProjection{
+		{Object: "unknown"}, {Object: "order", Fields: fields{"secret": "private"}}, {Object: "order", Fields: fields{"amount": 1.1}},
+		{Object: "order", Fields: fields{"amount": "500"}}, {Object: "order", Fields: fields{"state": "wrong"}},
+	} {
+		if p.applyProjection(bad, sdk.Connection{}) == nil {
+			t.Fatal(bad)
+		}
+	}
+	row := fields{"title": "Tea", "amount": 123.0}
+	if err := p.applyProjection(sdk.DevelopmentProjection{Object: "order", Fields: row}, sdk.Connection{}); err != nil {
+		t.Fatal(err)
+	}
+	s := state{Pair: "openai/openai"}
+	out, err := s.resourceCall(p, "generate_response", fields{"input": "order", "instructions": `Return only JSON matching this schema: {"type":"object","properties":{"rows":{"type":"array","items":{"type":"object","properties":{"amount":{"type":"integer"},"state":{"type":"string"}}}}}}`})
+	if err != nil || out["output_text"] != `{"rows":[{"amount":123}]}` {
+		t.Fatal(err, out)
+	}
+}

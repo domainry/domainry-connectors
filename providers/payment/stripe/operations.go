@@ -81,6 +81,9 @@ func (a *provider) callOperation(ctx context.Context, req connector.CallRequest)
 	if err := json.Unmarshal(req.Payload, &input); err != nil {
 		return connector.CallResult{}, connector.PermanentError("stripe.request_invalid", err)
 	}
+	if input == nil {
+		return connector.CallResult{}, connector.PermanentError("stripe.request_invalid", errors.New("expected object"))
+	}
 	values := url.Values{}
 	path := ""
 	method := http.MethodPost

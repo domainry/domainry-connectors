@@ -206,6 +206,9 @@ func (s *state) resourceCall(p projectData, op string, in fields) (fields, error
 				tools = append(tools, key)
 			}
 			if name == key {
+				if p.facts.Object != "" && p.facts.Object != tool.Object {
+					return nil, denied
+				}
 				for _, obj := range p.Objects {
 					if obj.Key == tool.Object {
 						o = obj
@@ -296,12 +299,30 @@ func (s *state) resourceCall(p projectData, op string, in fields) (fields, error
 			return nil, denied
 		}
 		for _, obj := range p.Objects {
+			if p.facts.Object != "" {
+				break
+			}
 			if matches(input, obj.Key) || matches(input, obj.Name) {
 				o = obj
 				break
 			}
 		}
-		raw, _ := json.Marshal(p.row(o, 0))
+		row := p.row(o, 0)
+		if spec, ok := strings.CutPrefix(textField(in, "instructions"), "Return only JSON matching this schema: "); ok {
+			var schema fields
+			if len(spec) > 16384 || json.Unmarshal([]byte(spec), &schema) != nil {
+				return nil, denied
+			}
+			if schema["type"] != "object" {
+				return nil, denied
+			}
+			value, ok := projectResponse(schema, row, "", 0)
+			if !ok {
+				return nil, denied
+			}
+			row = value.(fields)
+		}
+		raw, _ := json.Marshal(row)
 		txt := string(raw)
 		if n := num(in, "max_output_tokens", 0); n > 0 && len([]rune(txt)) > n*4 {
 			return nil, sdk.PermanentError("development.output_limit", denied)
@@ -310,4 +331,34 @@ func (s *state) resourceCall(p projectData, op string, in fields) (fields, error
 		return fields{"id": id, "status": "completed", "output_text": txt, "provider_response": fields{"id": id, "status": "completed", "output": []fields{{"type": "message", "role": "assistant", "content": []fields{{"type": "output_text", "text": txt}}}}}}, nil
 	}
 	return nil, denied
+}
+
+// Project one real record. Missing values are omitted so the same application
+// schema rejects missing required fields in both builds.
+func projectResponse(schema, row fields, key string, depth int) (any, bool) {
+	if depth > 6 {
+		return nil, false
+	}
+	switch schema["type"] {
+	case "object":
+		props := objectField(schema, "properties")
+		if len(props) == 0 || len(props) > 32 {
+			return nil, false
+		}
+		out := fields{}
+		for name, spec := range props {
+			node, _ := spec.(fields)
+			if v, ok := projectResponse(node, row, name, depth+1); ok {
+				out[name] = v
+			}
+		}
+		return out, true
+	case "array":
+		value, ok := projectResponse(objectField(schema, "items"), row, key, depth+1)
+		return []any{value}, ok
+	case "integer", "number", "boolean", "string":
+		value, ok := row[key]
+		return value, ok
+	}
+	return nil, false
 }

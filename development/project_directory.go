@@ -196,17 +196,27 @@ func (s *state) feedback(p projectData, op string, in fields) (fields, error) {
 			continue
 		}
 		key := strconv.Itoa(i + 1)
+		row := p.row(obj, i)
+		answers, questions := []fields{}, []fields{}
+		for _, k := range keys {
+			if row[k] == nil {
+				continue
+			}
+			value := fmt.Sprint(row[k])
+			answers = append(answers, fields{"type": "text", "text": value, "field": fields{"id": k, "ref": k}})
+			questions = append(questions, fields{"id": k, "answers": []fields{{"text": value}}})
+		}
 		switch {
 		case trust:
 			rows = append(rows, fields{"id": key, "stars": 5 - i%2, "text": p.label(i), "createdAt": stampAt(ts), "businessUnit": fields{"id": p.Key}})
 		case survey:
-			rows = append(rows, fields{"id": key, "survey_id": id, "response_status": "completed", "date_modified": stampAt(ts), "pages": []fields{{"id": "1", "questions": []fields{{"id": keys[0], "answers": []fields{{"text": p.label(i)}}}}}}})
+			rows = append(rows, fields{"id": key, "survey_id": id, "response_status": "completed", "date_modified": stampAt(ts), "pages": []fields{{"id": "1", "questions": questions}}})
 		default:
 			completed := i != 1
 			if v, ok := in["completed"].(bool); ok && v != completed {
 				continue
 			}
-			item := fields{"response_id": key, "token": key, "landed_at": stampAt(ts), "answers": []fields{{"type": "text", "text": p.label(i), "field": fields{"id": keys[0], "ref": keys[0]}}}}
+			item := fields{"response_id": key, "token": key, "landed_at": stampAt(ts), "answers": answers}
 			if completed {
 				item["submitted_at"] = stampAt(ts)
 			}

@@ -2,6 +2,8 @@ package development_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -27,7 +29,7 @@ func TestProjectScenarios(t *testing.T) {
 		"get_webinar": {`{"webinar_id":"100"}`, "topic"}, "list_registrants": {`{"webinar_id":"100"}`, "registrants"}, "list_webinars": {"{}", "webinars"},
 		"enqueue_tool": {tool, ""}, "query_tool": {tool, "data"}, "start_tool": {tool, ""},
 	}
-	count := 0
+	count, operations := 0, 0
 	for pair, build := range constructors {
 		if !dev.UsesProjectData(pair) {
 			continue
@@ -41,6 +43,7 @@ func TestProjectScenarios(t *testing.T) {
 			if op.Key == "test_connection" {
 				continue
 			}
+			operations++
 			t.Run(pair+"/"+op.Key, func(t *testing.T) {
 				tc, ok := cases[op.Key]
 				if !ok {
@@ -72,6 +75,11 @@ func TestProjectScenarios(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				assertBusinessResponse(t, pair, op.Key, out.Payload)
+				before := string(m.data)
+				if _, err := m.callWith(t, build, offline, op.Key, `{"unknown_parameter":true}`); err == nil || string(m.data) != before {
+					t.Fatal("unknown field changed scenario", err)
+				}
 				again, e := m.callWith(t, build, offline, op.Key, tc[0])
 				if e != nil || out.ResponseRef == "" || again.ResponseRef != out.ResponseRef || string(out.Payload) != string(again.Payload) {
 					t.Fatal("unstable replay", e)
@@ -92,8 +100,8 @@ func TestProjectScenarios(t *testing.T) {
 			})
 		}
 	}
-	if count != 24 {
-		t.Fatal(count)
+	if count != 24 || operations != 50 {
+		t.Fatal(count, operations)
 	}
 }
 
@@ -221,5 +229,64 @@ func TestProjectDeliveryPrivacy(t *testing.T) {
 	}
 	if json.Unmarshal(m.data, &state) != nil || len(state.Inbox) != 1 {
 		t.Fatal("duplicate effect")
+	}
+}
+
+// Check values and their location, including resource links and monetary units.
+func assertBusinessResponse(t *testing.T, pair, op string, raw []byte) {
+	t.Helper()
+	want := map[string]string{
+		"list_tables": "rows.0.table_id=course", "sample_query": "rows.1.state=paid",
+		"reverse_geocode": "result.address.country_code=cn", "search_address": "results.0.lat=31.2304",
+		"list_users": "users.0.email_verified=true", "call_tool": "structuredContent.amount=100", "list_tools": "tools.0.name=lookup",
+		"list_custom_audiences": "data.0.approximate_count_upper_bound=200", "get_form": "id=course", "list_responses": "items.0.answers.0.text=100",
+		"get_article": "id=article_1", "list_articles": "items.0.collectionId=academy", "list_collections": "items.0.id=academy", "search_articles": "items.0.id=article_1",
+		"list_courses": "items.0.id=1", "list_enrolled_users": "items.0.email=demo1@example.invalid", "search_users": "users.0.email=demo1@example.invalid",
+		"list_listings": "results.0.listing_id=100", "list_orders": "results.0.transactions.0.listing_id=100",
+		"quote_rates":   "products.provider_payload.response.quotes.0.amount=4800",
+		"parse_expense": "text=Acme USD 319.13", "web_fetch": "requested_url=https://example.invalid/course", "web_search": "items.0.title=Robotics",
+		"generate_response": "status=completed", "get_accounts": "accounts.0.name=Robotics", "sync_transactions": "added.0.iso_currency_code=USD",
+		"list_customers": "data.customers.nodes.0.amountSpent.currencyCode=USD", "list_products": "data.products.nodes.0.variants.nodes.0.id=gid://shopify/ProductVariant/1",
+		"get_webinar": "id=100", "list_registrants": "registrants.0.id=100_1", "list_webinars": "webinars.0.id=100",
+		"query_tool": "data.title=Robotics 1",
+	}[op]
+	switch {
+	case op == "list_tables" && strings.HasSuffix(pair, "snowflake"):
+		want = "rows.0.TABLE_NAME=course"
+	case op == "list_orders" && pair == "ecommerce/shopify":
+		want = "data.orders.nodes.0.customer.id=gid://shopify/Customer/1"
+	case op == "get_form" && pair == "customer_feedback/trustpilot":
+		want = "score.trustScore=4.5"
+	case op == "list_responses" && pair == "customer_feedback/trustpilot":
+		want = "reviews.0.businessUnit.id=academy"
+	case op == "list_responses" && pair == "customer_feedback/surveymonkey":
+		want = "data.0.pages.0.questions.0.answers.0.text=100"
+	case op == "create_response" || op == "enqueue_tool" || op == "start_tool":
+		if len(raw) != 0 {
+			t.Fatal("delivery returned synchronous payload")
+		}
+		return
+	}
+	path, expected, ok := strings.Cut(want, "=")
+	var v any
+	if !ok || json.Unmarshal(raw, &v) != nil {
+		t.Fatal(op)
+	}
+	for _, k := range strings.Split(path, ".") {
+		switch x := v.(type) {
+		case map[string]any:
+			v = x[k]
+		case []any:
+			i, e := strconv.Atoi(k)
+			if e != nil || i >= len(x) {
+				t.Fatal(want)
+			}
+			v = x[i]
+		default:
+			t.Fatal(path, k)
+		}
+	}
+	if fmt.Sprint(v) != expected {
+		t.Fatalf("expected %s, got %v", want, v)
 	}
 }

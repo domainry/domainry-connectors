@@ -139,14 +139,21 @@ func (p projectData) seedInbound(s *state, v *inbound) {
 			if len(keys) == 0 {
 				keys = []string{"title"}
 			}
+			row := p.row(o, 0)
 			for _, k := range keys {
-				v.Answers = append(v.Answers, fields{"type": "text", "text": v.Text, "field": fields{"id": k, "ref": k}})
+				value := fmt.Sprint(row[k])
+				if k == "title" || k == "label" || k == "name" {
+					value = v.Text
+				} else if row[k] == nil {
+					continue
+				}
+				v.Answers = append(v.Answers, fields{"type": "text", "text": value, "field": fields{"id": k, "ref": k}})
 			}
 		}
 	}
 }
 func (p projectData) current(o projectObject) bool {
-	return p.facts.Object == o.Key && len(p.facts.Fields) > 0
+	return p.facts.Object == o.Key
 }
 func (p projectData) label(i int) string {
 	if i == 0 {
@@ -282,4 +289,37 @@ func (s *state) projectCall(p projectData, r sdk.CallRequest) (sdk.CallResult, e
 	}
 	raw, err := json.Marshal(out)
 	return sdk.CallResult{Payload: raw, ResponseRef: ref}, err
+}
+
+// Never silently replace a missing record or a differently typed field with
+// the first generated sample. SDK projections pass through a JSON boundary.
+func (p *projectData) applyProjection(facts sdk.DevelopmentProjection, c sdk.Connection) error {
+	for i, o := range p.Objects {
+		if o.Key != facts.Object {
+			continue
+		}
+		for key, value := range facts.Fields {
+			kind := o.Fields[key]
+			valid := false
+			switch v := value.(type) {
+			case float64:
+				valid = kind == "number" || kind == "integer" && v >= -9007199254740991 && v <= 9007199254740991 && v == float64(int64(v))
+			case bool:
+				valid = kind == "boolean"
+			case string:
+				valid = kind == "text" || kind == "select" || strings.HasPrefix(kind, "select:") && slices.Contains(strings.Split(kind[7:], "|"), v)
+			}
+			if !valid {
+				return sdk.PermanentError("development.projection_field_invalid", denied)
+			}
+		}
+		p.Objects = append([]projectObject(nil), p.Objects...)
+		p.Objects[0], p.Objects[i] = p.Objects[i], p.Objects[0]
+		p.facts = facts
+		if facts.Record != "" {
+			p.external = (sdk.DevelopmentTarget{Tenant: c.TenantID, Connection: c.Key, Object: o.Key, Record: facts.Record}).ExternalReference()
+		}
+		return nil
+	}
+	return sdk.PermanentError("development.projection_object_missing", denied)
 }

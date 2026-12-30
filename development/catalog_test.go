@@ -1,6 +1,7 @@
 package development_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	sdk "github.com/domainry/domainry-connector-sdk"
@@ -359,7 +360,7 @@ func TestOutbound(t *testing.T) {
 
 // Decode with the same bound DTOs on both sides. No transport is invoked.
 func TestAllOperationInputParity(t *testing.T) {
-	count := 0
+	count, dispatched, probes := 0, 0, 0
 	for pair, build := range constructors {
 		official, err := build(&wireStub{})
 		if err != nil {
@@ -371,6 +372,49 @@ func TestAllOperationInputParity(t *testing.T) {
 		}
 		for _, op := range official.Descriptor().Operations {
 			count++
+			if op.Key == "test_connection" {
+				probes++
+				tester, ok := simulated.(interface {
+					TestConnection(context.Context, sdk.TestConnectionRequest) (sdk.TestConnectionResult, error)
+				})
+				if !ok {
+					t.Fatal(pair, "missing scenario tester")
+				}
+				d := official.Descriptor()
+				probe := sdk.TestConnectionRequest{ConnectorKey: d.ConnectorKey, ProviderKey: d.ProviderKey, Connection: sdk.Connection{Key: "demo", TenantID: "t", ConnectorKey: d.ConnectorKey, ProviderKey: d.ProviderKey, Config: map[string]any{"development_profile": "offline-v1"}}}
+				result, err := tester.TestConnection(t.Context(), probe)
+				var summary map[string]any
+				if err != nil || !result.Connected || json.Unmarshal(result.Details, &summary) != nil || summary["external_verified"] != false || summary["capture"] != true {
+					t.Fatal(pair, err, result)
+				}
+				probe.Secrets = map[string]string{"invalid": "offline"}
+				if _, err := tester.TestConnection(t.Context(), probe); err == nil {
+					t.Fatal(pair, "accepted secret")
+				}
+			}
+			// Exercise actual adapter entry points. Invalid JSON must be rejected
+			// before transport, even by map-backed operations.
+			if op.Key != "test_connection" {
+				d := official.Descriptor()
+				req := sdk.CallRequest{ConnectorKey: d.ConnectorKey, ProviderKey: d.ProviderKey, OperationKey: op.Key, Mode: op.Mode, ContractSHA256: op.ContractSHA256, RequestRef: "offline-contract", Principal: sdk.Principal{TenantID: "t"}, Connection: sdk.Connection{Key: "demo", TenantID: "t", ConnectorKey: d.ConnectorKey, ProviderKey: d.ProviderKey}, Delivery: op.Mode != sdk.ModeCall}
+				invalid := []string{"[", "{} {}", "[]"}
+				if pair == "payment/stripe" {
+					invalid = append(invalid, "null")
+				}
+				for _, payload := range invalid {
+					req.Payload = json.RawMessage(payload)
+					if _, err := official.Call(t.Context(), req); err == nil {
+						t.Errorf("official accepted %s/%s %s", pair, op.Key, payload)
+					}
+					if pair != "customer_feedback/delighted" {
+						m := new(memory)
+						if _, err := m.call(t, build, op.Key, payload); err == nil || len(m.data) != 0 {
+							t.Errorf("development accepted %s/%s %s", pair, op.Key, payload)
+						}
+					}
+				}
+				dispatched++
+			}
 			mode := "typed"
 			if pair == "payment/stripe" {
 				mode = "provider_map"
@@ -387,6 +431,12 @@ func TestAllOperationInputParity(t *testing.T) {
 			}
 			t.Log("parity", pair, op.Key, op.Mode, op.ContractSHA256, mode)
 		}
+	}
+	if probes != 71 {
+		t.Fatal(probes)
+	}
+	if dispatched != 354 {
+		t.Fatal(dispatched)
 	}
 	if count != 425 {
 		t.Fatalf("operation inventory %d", count)
