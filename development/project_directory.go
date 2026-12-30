@@ -156,7 +156,7 @@ func withinWindow(in fields, ts int64, lower, upper string) bool {
 func (s *state) feedback(p projectData, op string, in fields) (fields, error) {
 	obj := p.Objects[0]
 	id := textField(in, "form_id")
-	if p.external != "" && id == p.facts.Record {
+	if p.external != "" && (id == "" || id == p.facts.Record) {
 		id = p.external
 	}
 	if id == "" {

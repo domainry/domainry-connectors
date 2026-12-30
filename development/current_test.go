@@ -72,3 +72,22 @@ func TestIndependentBankHistoryAndRefund(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 }
+
+func TestEmptyFeedbackRequestUsesConnectionResource(t *testing.T) {
+	p := projectData{Key: "desk", Objects: []projectObject{{Key: "course", Name: "Course", Fields: map[string]string{"title": "text"}}}, facts: sdk.DevelopmentProjection{Object: "course", Record: "local-record", Fields: map[string]any{"title": "Glaze"}}, external: "1123"}
+	for _, provider := range []string{"typeform", "surveymonkey", "trustpilot"} {
+		s := state{Pair: "customer_feedback/" + provider}
+		req := fields{}
+		form, err := s.feedback(p, "get_form", req)
+		if err != nil || len(req) != 0 {
+			t.Fatal(provider, err)
+		}
+		if provider == "trustpilot" {
+			if form["id"] != p.Key {
+				t.Fatal(form)
+			}
+		} else if form["id"] != p.external || form["title"] != "Glaze" {
+			t.Fatal(form)
+		}
+	}
+}
