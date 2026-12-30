@@ -23,6 +23,7 @@ var contextual = map[string][]string{
 	"logistics/shopify_fulfillment": {"list_fulfillment_orders"},
 	stripe:                          {"list_balance_transactions"}, "whatsapp/meta_cloud_api": {"list_templates"},
 	"lead_source/tally": {}, "website_form/tally": {},
+	"app_review/google_play_console": {"list_reviews"},
 }
 
 func init() {
@@ -34,9 +35,6 @@ func init() {
 	}
 }
 func UsesBusinessContext(pair string) bool {
-	if pair == "app_review/google_play_console" || pair == "feishu_mail/feishu" {
-		return true
-	}
 	_, ok := contextual[pair]
 	return ok || UsesProjectData(pair)
 }
@@ -144,6 +142,12 @@ func (s *state) contextRead(p projectData, r sdk.CallRequest) (fields, error) {
 		return rate(r.ProviderKey, objectField(in, "input"))
 	case "list_fulfillment_orders":
 		return s.fulfillmentOrder(p, in)
+	case "list_reviews":
+		if len(s.collection("reviews")) == 0 {
+			id := s.id("review")
+			s.collection("reviews")[id] = fields{"reviewId": id, "comments": []any{fields{"userComment": fields{"text": p.label(0), "starRating": 4, "lastModified": fields{"seconds": fmt.Sprint(s.Clock)}}}}}
+		}
+		return s.review(op, in)
 	case "search", "fetch", "analysis_table_catalog", "analysis_table_read":
 		return s.knowledgeRead(p, op, in)
 	default:
@@ -154,10 +158,6 @@ func (s *state) contextRead(p projectData, r sdk.CallRequest) (fields, error) {
 
 // Parent-bound records have separate namespaces even if native identifiers coincide.
 func (s *state) scopedRecords(p projectData, r sdk.CallRequest) (any, error) {
-	if s.Pair == "app_review/google_play_console" && r.OperationKey == "list_reviews" && len(s.collection("reviews")) == 0 {
-		id := s.id("review")
-		s.collection("reviews")[id] = fields{"reviewId": id, "comments": []any{fields{"userComment": fields{"text": p.label(0), "starRating": 4, "lastModified": fields{"seconds": fmt.Sprint(s.Clock)}}}}}
-	}
 	if s.Pair == "logistics/shopify_fulfillment" && p.OrderSource != "" {
 		return s.shipment(p, r)
 	}

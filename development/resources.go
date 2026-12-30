@@ -79,7 +79,7 @@ func sampleKey(op, contract string, raw json.RawMessage) (string, error) {
 }
 func (a *adapter) registerSample(s *state, x sample) error {
 	for _, op := range a.descriptor.Operations {
-		if op.Key != x.Operation || op.ContractSHA256 != x.Contract || !a.sampled[op.Key] {
+		if op.Key != x.Operation || op.ContractSHA256 != x.Contract || (!a.sampled[op.Key] && !projectOperation(a.pair, op.Key) && !contextRead(a.pair, op.Key)) {
 			continue
 		}
 		key, err := sampleKey(x.Operation, x.Contract, x.Input)
