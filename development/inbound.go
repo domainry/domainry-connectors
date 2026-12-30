@@ -60,9 +60,13 @@ func (s *state) fixture(seed inbound) error {
 	case "collaboration/teams", "collaboration/microsoft_365":
 		body = fields{"changeType": "created", "id": id, "resource": ref, "subscriptionId": "local"}
 	case "lead_source/tally", "website_form/tally":
-		data := fields{"responseId": id, "formId": ref, "fields": seed.Answers}
+		// The form response identity is the selected development target's
+		// external reference. The event envelope keeps its own generated ID.
+		// This lets Integration resolve the event back to the same business
+		// record instead of leaving it in resource_link_pending.
+		data := fields{"responseId": ref, "formId": ref, "fields": seed.Answers}
 		if s.Pair == "website_form/tally" {
-			data["submissionId"] = id
+			data["submissionId"] = ref
 		}
 		body = fields{"eventId": id, "eventType": "FORM_RESPONSE", "createdAt": stamp, "data": data}
 	case "customer_feedback/typeform":

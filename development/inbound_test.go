@@ -51,7 +51,8 @@ func TestWebsiteFormTallyFixtureCarriesSubmissionID(t *testing.T) {
 	if err := a.(changer).ChangeScenario(t.Context(), "demo", []byte(`{"action":"receive","inbound":{"reference":"form-1"}}`)); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b.m.data), `"submissionId"`) {
-		t.Fatalf("fixture state does not contain submissionId: %s", b.m.data)
+	state := string(b.m.data)
+	if !strings.Contains(state, `"submissionId":"form-1"`) || !strings.Contains(state, `"responseId":"form-1"`) {
+		t.Fatalf("fixture state does not link the response to the selected target: %s", b.m.data)
 	}
 }
