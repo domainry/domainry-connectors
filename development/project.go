@@ -13,9 +13,11 @@ import (
 
 // Project metadata contains no records, credentials, example prompts or environment values.
 type projectData struct {
-	Tools   map[string]projectTool `json:"tools,omitempty"`
-	Key     string                 `json:"key"`
-	Objects []projectObject        `json:"objects"`
+	facts    sdk.DevelopmentProjection
+	external string
+	Tools    map[string]projectTool `json:"tools,omitempty"`
+	Key      string                 `json:"key"`
+	Objects  []projectObject        `json:"objects"`
 }
 type projectTool struct {
 	Object     string   `json:"object"`
@@ -143,12 +145,34 @@ func (p projectData) seedInbound(s *state, v *inbound) {
 		}
 	}
 }
+func (p projectData) current(o projectObject) bool {
+	return p.facts.Object == o.Key && len(p.facts.Fields) > 0
+}
 func (p projectData) label(i int) string {
+	if i == 0 {
+		for _, key := range []string{"title", "name", "label"} {
+			if v, ok := p.facts.Fields[key].(string); ok && v != "" {
+				return v
+			}
+		}
+	}
 	o := p.Objects[i%len(p.Objects)]
 	return fmt.Sprintf("%s %d", o.Name, 1+i/len(p.Objects))
 }
 func (p projectData) count() int { return max(3, len(p.Objects)) }
 func (p projectData) row(o projectObject, i int) fields {
+	if p.current(o) && i == 0 {
+		row := fields{}
+		if p.external != "" {
+			row["id"] = p.external
+		}
+		for k, v := range p.facts.Fields {
+			if _, ok := o.Fields[k]; ok {
+				row[k] = v
+			}
+		}
+		return row
+	}
 	row := fields{"id": fmt.Sprintf("%s_%d", o.Key, i+1)}
 	for k, kind := range o.Fields {
 		switch kind {

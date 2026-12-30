@@ -1,7 +1,6 @@
 package development
 
 import (
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -78,7 +77,11 @@ func warehouse(p projectData, pair, op string, in fields) (fields, error) {
 						columns = append(columns, k)
 					}
 				}
-				for i := 0; i < 3; i++ {
+				count := 3
+				if p.current(o) {
+					count = 1
+				}
+				for i := 0; i < count; i++ {
 					values := p.row(o, i)
 					row := fields{}
 					for _, k := range columns {
@@ -232,12 +235,10 @@ func (s *state) resourceCall(p projectData, op string, in fields) (fields, error
 		if e != nil || len(raw) == 0 {
 			return nil, denied
 		}
-		// Document bytes never enter state. A fixed hash selects a synthetic receipt.
-		amount := fmt.Sprintf("%d.00", 100+int(sha256.Sum256(raw)[0])%10*10)
-		for _, v := range [][2]string{{"supplier_name", o.Name}, {"total_amount", amount}, {"currency", "USD"}, {"invoice_date", "2026-01-01"}} {
-			rows = append(rows, fields{"type": v[0], "mention_text": v[1], "confidence": 0.97})
+		if mime != "application/pdf" {
+			return nil, sdk.PermanentError("development.document_unsupported", denied)
 		}
-		return fields{"text": o.Name + " USD " + amount + " 2026-01-01", "entities": rows}, nil
+		return expense(raw)
 	case "web/llm_proxy":
 		if op == "web_search" && query == "" {
 			return nil, denied

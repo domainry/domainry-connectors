@@ -161,7 +161,22 @@ func (a *adapter) Call(ctx context.Context, r sdk.CallRequest) (sdk.CallResult, 
 			if strict {
 				result, err = st.lookup(r)
 			} else {
-				result, err = st.projectCall(defaults.projectFor(a.pair), r)
+				p := defaults.projectFor(a.pair)
+				if facts, ok := sdk.DevelopmentProjectionFromContext(ctx); ok && defaults.Project != nil {
+					for i, o := range p.Objects {
+						if o.Key != facts.Object {
+							continue
+						}
+						p.Objects = append([]projectObject(nil), p.Objects...)
+						p.Objects[0], p.Objects[i] = p.Objects[i], p.Objects[0]
+						p.facts = facts
+						if facts.Record != "" {
+							p.external = (sdk.DevelopmentTarget{Tenant: r.Connection.TenantID, Connection: r.Connection.Key, Object: o.Key, Record: facts.Record}).ExternalReference()
+						}
+						break
+					}
+				}
+				result, err = st.projectCall(p, r)
 			}
 			if err != nil {
 				return nil, err

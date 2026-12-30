@@ -108,7 +108,11 @@ func (s *state) shop(p projectData, op string, in fields) (fields, error) {
 			if !strings.HasPrefix(id, "gid://") {
 				id = "gid://shopify/Order/" + id
 			}
-			add(id, p.label(0), textField(body, "created_at"), 0)
+			name := textField(body, "name")
+			if name == "" {
+				name = p.label(0)
+			}
+			add(id, name, textField(body, "created_at"), 0)
 		}
 	}
 	prefix := map[string]string{"products": "Product", "customers": "Customer", "orders": "Order"}[kind]
@@ -138,7 +142,11 @@ func (s *state) webinars(p projectData, op string, in fields) (fields, error) {
 		index[id] = row
 	}
 	for i := 0; i < p.count(); i++ {
-		put(strconv.Itoa(100+i), p.label(i), "waiting")
+		id := strconv.Itoa(100 + i)
+		if i == 0 && p.external != "" {
+			id = p.external
+		}
+		put(id, p.label(i), "waiting")
 	}
 	for _, e := range s.Events {
 		var b fields

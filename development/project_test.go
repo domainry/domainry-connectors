@@ -21,7 +21,7 @@ func TestProjectScenarios(t *testing.T) {
 		"get_article": {`{"article_id":"article_1"}`, "title"}, "list_articles": {"{}", "items"}, "list_collections": {"{}", "items"}, "search_articles": {`{"query":"Robotics"}`, "items"},
 		"list_courses": {"{}", "items"}, "list_enrolled_users": {`{"course_id":"1"}`, "items"}, "search_users": {`{"query":"Robotics"}`, "users"},
 		"list_listings": {"{}", "results"}, "list_orders": {"{}", "results"}, "quote_rates": {quote, "products"},
-		"parse_expense": {`{"document":"YWJj","mime_type":"application/pdf"}`, "entities"}, "web_fetch": {`{"url":"https://example.invalid/course"}`, "content"}, "web_search": {`{"query":"Robotics"}`, "items"},
+		"parse_expense": {`{"document":"JVBERi0xLjQKMSAwIG9iago8PD4+CnN0cmVhbQpCVCAoU3VwcGxpZXI6IEFjbWUpIFRqIChUb3RhbCBVU0QgMzE5LjEzKSBUaiBFVAplbmRzdHJlYW0KZW5kb2JqCiUlRU9G","mime_type":"application/pdf"}`, "entities"}, "web_fetch": {`{"url":"https://example.invalid/course"}`, "content"}, "web_search": {`{"query":"Robotics"}`, "items"},
 		"create_response": {`{"input":"course"}`, ""}, "generate_response": {`{"input":"course"}`, "output_text"},
 		"get_accounts": {"{}", "accounts"}, "sync_transactions": {"{}", "added"}, "list_customers": {"{}", "data"}, "list_products": {"{}", "data"},
 		"get_webinar": {`{"webinar_id":"100"}`, "topic"}, "list_registrants": {`{"webinar_id":"100"}`, "registrants"}, "list_webinars": {"{}", "webinars"},

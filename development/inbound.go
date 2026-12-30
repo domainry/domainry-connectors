@@ -78,7 +78,7 @@ func (s *state) fixture(seed inbound) error {
 		}
 		body = fields{"schema": "2.0", "header": fields{"event_id": id, "event_type": native}, "event": payload}
 	case "ecommerce/shopify", "logistics/shopify_fulfillment":
-		body = fields{"id": ref, "created_at": stamp}
+		body = fields{"id": ref, "created_at": stamp, "name": seed.Text}
 	case "delivery_operations/linear":
 		body = fields{"action": "create", "type": "Issue", "data": fields{"id": ref, "title": seed.Text}}
 	case "support/zendesk":
