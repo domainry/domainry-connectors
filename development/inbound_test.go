@@ -2,6 +2,7 @@ package development_test
 
 import (
 	dev "github.com/domainry/domainry-connectors/development"
+	"strings"
 	"testing"
 )
 
@@ -38,5 +39,19 @@ func TestIncoming(t *testing.T) {
 			}
 			verifyEvent(t, &b, kind)
 		})
+	}
+}
+
+func TestWebsiteFormTallyFixtureCarriesSubmissionID(t *testing.T) {
+	b := business{t: t, pair: "website_form/tally"}
+	a, err := dev.Bind(constructors["website_form/tally"])(&b.m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.(changer).ChangeScenario(t.Context(), "demo", []byte(`{"action":"receive","inbound":{"reference":"form-1"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b.m.data), `"submissionId"`) {
+		t.Fatalf("fixture state does not contain submissionId: %s", b.m.data)
 	}
 }

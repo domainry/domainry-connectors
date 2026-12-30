@@ -60,7 +60,11 @@ func (s *state) fixture(seed inbound) error {
 	case "collaboration/teams", "collaboration/microsoft_365":
 		body = fields{"changeType": "created", "id": id, "resource": ref, "subscriptionId": "local"}
 	case "lead_source/tally", "website_form/tally":
-		body = fields{"eventId": id, "eventType": "FORM_RESPONSE", "createdAt": stamp, "data": fields{"responseId": id, "formId": ref, "fields": seed.Answers}}
+		data := fields{"responseId": id, "formId": ref, "fields": seed.Answers}
+		if s.Pair == "website_form/tally" {
+			data["submissionId"] = id
+		}
+		body = fields{"eventId": id, "eventType": "FORM_RESPONSE", "createdAt": stamp, "data": data}
 	case "customer_feedback/typeform":
 		body = fields{"event_id": id, "event_type": kind, "form_response": fields{"form_id": ref, "token": id, "submitted_at": stamp, "answers": seed.Answers}}
 	case slack:
