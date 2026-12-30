@@ -279,12 +279,12 @@ func TestCoverage(t *testing.T) {
 			}
 			// This exercises matching only. The fixture is a marker, not an assertion
 			// about the third-party response schema or business semantics.
-			raw := fmt.Sprintf(`{"action":"sample","sample":{"operation":%q,"contract_sha256":%q,"input":{"case":"A"},"output":{"marker":"matched"}}}`, op.Key, op.ContractSHA256)
+			raw := fmt.Sprintf(`{"action":"sample","sample":{"operation":%q,"contract_sha256":%q,"input":{},"output":{"marker":"matched"}}}`, op.Key, op.ContractSHA256)
 			if err := a.(changer).ChangeScenario(t.Context(), "demo", []byte(raw)); err != nil {
 				t.Error(pair, op.Key, err)
 				continue
 			}
-			out, e := m.call(t, build, op.Key, `{"case":"A"}`)
+			out, e := m.call(t, build, op.Key, `{}`)
 			if e != nil || string(out.Payload) != `{"marker":"matched"}` {
 				t.Error(pair, op.Key, e)
 			}
@@ -350,5 +350,41 @@ func TestOutbound(t *testing.T) {
 				t.Fatal("invalid capture")
 			}
 		})
+	}
+}
+
+// Decode with the same bound DTOs on both sides. No transport is invoked.
+func TestAllOperationInputParity(t *testing.T) {
+	count := 0
+	for pair, build := range constructors {
+		official, err := build(&wireStub{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		simulated, err := dev.Bind(build)(new(memory))
+		if pair != "customer_feedback/delighted" && err != nil {
+			t.Fatal(pair, err)
+		}
+		for _, op := range official.Descriptor().Operations {
+			count++
+			mode := "typed"
+			if pair == "payment/stripe" {
+				mode = "provider_map"
+			} else if pair == "customer_feedback/delighted" {
+				mode = "excluded"
+			} else {
+				for _, payload := range []string{"{}", "[]", "{} {}", `{"_unknown":true}`} {
+					a := official.Descriptor().ValidateOperationInput(op.Key, []byte(payload))
+					b := simulated.Descriptor().ValidateOperationInput(op.Key, []byte(payload))
+					if (a == nil) != (b == nil) || a != nil && a.Error() == "missing bound operation input type" || payload == "{} {}" && a == nil {
+						t.Errorf("%s/%s decoder mismatch: %s %v %v", pair, op.Key, payload, a, b)
+					}
+				}
+			}
+			t.Log("parity", pair, op.Key, op.Mode, op.ContractSHA256, mode)
+		}
+	}
+	if count != 425 {
+		t.Fatalf("operation inventory %d", count)
 	}
 }

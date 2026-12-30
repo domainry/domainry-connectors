@@ -1,9 +1,9 @@
 {
   "contract_version": "domainry-official-connector-catalog-v2",
   "sdk": {
-    "version": "v0.1.0-dev.25",
-    "contract_version": "connector-contract-v25",
-    "contract_sha256": "8c07a2970518520004a7dd72eefe107565cbe4ef4f55251018a61f83ccbedc65"
+    "version": "v0.1.0-dev.26",
+    "contract_version": "connector-contract-v26",
+    "contract_sha256": "a4194a3a28e581d90bceb94a6bd43cda091132db13d45da4759321a2f772b468"
   },
   "providers": [
     {

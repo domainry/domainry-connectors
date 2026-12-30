@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	sdk "github.com/domainry/domainry-connector-sdk"
+	"github.com/domainry/domainry-connectors/recordquery"
 	"math"
 	"regexp"
 	"slices"
@@ -42,7 +43,12 @@ func warehouse(p projectData, pair, op string, in fields) (fields, error) {
 			}
 		}
 	} else {
-		q := strings.Join(strings.Fields(textField(in, "query")), " ")
+		statement := textField(in, "query")
+		lookup, lookupErr := recordquery.Parse(statement)
+		q := strings.Join(strings.Fields(statement), " ")
+		if lookupErr == nil {
+			q = "SELECT " + strings.Join(lookup.Columns, ",") + " FROM " + lookup.Table + " LIMIT 2"
+		}
 		if strings.EqualFold(strings.TrimSuffix(q, ";"), "select 1") {
 			columns = []string{"1"}
 			rows = []fields{{"1": 1}}
@@ -62,7 +68,15 @@ func warehouse(p projectData, pair, op string, in fields) (fields, error) {
 					}
 					n = min(n, limit)
 				}
+				if p.current(o) && lookupErr != nil {
+					return nil, sdk.PermanentError("development.record_filter_required", denied)
+				}
 				all := p.row(o, 0)
+				if lookupErr == nil {
+					if _, ok := all[lookup.Key].(string); !ok {
+						return nil, denied
+					}
+				}
 				if strings.TrimSpace(m[1]) == "*" {
 					for k := range all {
 						columns = append(columns, k)
@@ -83,6 +97,9 @@ func warehouse(p projectData, pair, op string, in fields) (fields, error) {
 				}
 				for i := 0; i < count; i++ {
 					values := p.row(o, i)
+					if lookupErr == nil && values[lookup.Key] != lookup.Value {
+						continue
+					}
 					row := fields{}
 					for _, k := range columns {
 						row[k] = values[k]

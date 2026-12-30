@@ -40,7 +40,11 @@ func TestLifecycle(t *testing.T) {
 			b.run("close_payment_order", query, false)
 			b.run("create_payment_refund", refund, true)
 			b.run("create_payment_refund", strings.Replace(refund, "R1", "R2", 1), false)
-			b.run("query_payment_refund", `{"merchant_order_no":"ORD-1","merchant_refund_no":"R1"}`, true)
+			lookup := `{"merchant_order_no":"ORD-1","merchant_refund_no":"R1"}`
+			if pair == "payment/wechat_pay" {
+				lookup = `{"merchant_refund_no":"R1"}`
+			}
+			b.run("query_payment_refund", lookup, true)
 			b.run("create_native_payment_order", strings.Replace(create, "ORD-1", "ORD-2", 1), true)
 			b.run("close_payment_order", strings.Replace(query, "ORD-1", "ORD-2", 1), true)
 			b.change("succeed", "ORD-2", false)
@@ -56,15 +60,22 @@ func TestLifecycle(t *testing.T) {
 					id = b.flowID("envelope")
 				}
 				req := fmt.Sprintf(`{"envelope_id":%q,"input":{"returnUrl":"https://app.invalid"}}`, id)
+				if provider == "adobe_sign" {
+					req = fmt.Sprintf(`{"envelope_id":%q}`, id)
+				}
 				b.run("create_recipient_view", req, false)
-				b.run("send_envelope", req, true)
+				send := req
+				if provider != "signnow" {
+					send = fmt.Sprintf(`{"envelope_id":%q}`, id)
+				}
+				b.run("send_envelope", send, true)
 				b.run("create_recipient_view", req, true)
 				if cancel {
 					b.run("void_envelope", fmt.Sprintf(`{"envelope_id":%q,"reason":"cancel"}`, id), true)
 				} else {
 					b.change("succeed", id, true)
 				}
-				b.run("send_envelope", req, false)
+				b.run("send_envelope", send, false)
 				b.run("get_envelope", fmt.Sprintf(`{"envelope_id":%q}`, id), true)
 			}
 		})
@@ -84,7 +95,11 @@ func TestLifecycle(t *testing.T) {
 			if provider == "dhl" || provider == "fedex" {
 				b.run("create_pickup", `{"input":{"orderId":"order-7"}}`, true)
 				id := b.flowID("pickup")
-				b.run("cancel_pickup", fmt.Sprintf(`{"pickup_id":%q,"requestorName":"example"}`, id), true)
+				cancel := fmt.Sprintf(`{"pickup_id":%q,"requestorName":"example"}`, id)
+				if provider == "fedex" {
+					cancel = fmt.Sprintf(`{"pickup_id":%q}`, id)
+				}
+				b.run("cancel_pickup", cancel, true)
 				b.run("cancel_pickup", fmt.Sprintf(`{"pickup_id":%q}`, id), false)
 			}
 		})

@@ -132,6 +132,14 @@ func (a *adapter) Call(ctx context.Context, r sdk.CallRequest) (sdk.CallResult, 
 	}) {
 		return sdk.CallResult{}, denied
 	}
+	if a.pair == stripe {
+		var params map[string]any
+		if json.Unmarshal(r.Payload, &params) != nil {
+			return sdk.CallResult{}, denied
+		}
+	} else if err := a.descriptor.ValidateOperationInput(r.OperationKey, r.Payload); err != nil {
+		return sdk.CallResult{}, sdk.PermanentError("development.invalid_input", err)
+	}
 	var result sdk.CallResult
 	err := a.session.RunScenario(ctx, func(before []byte) ([]byte, error) {
 		st, err := decode(before, a.pair)

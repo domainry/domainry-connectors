@@ -46,6 +46,15 @@ func TestProjectScenarios(t *testing.T) {
 				if !ok {
 					t.Fatal("missing case")
 				}
+				if pair == "customer_feedback/trustpilot" {
+					tc[0] = "{}"
+				}
+				if op.Key == "search_users" {
+					tc[0] = `{"criteria":[]}`
+				}
+				if pair == "logistics/authorized_carrier_gateway" {
+					tc[0] = strings.Replace(quote, `,"weight_kg":"100"`, "", 1)
+				}
 				if op.Key == "list_responses" {
 					switch pair {
 					case "customer_feedback/trustpilot":

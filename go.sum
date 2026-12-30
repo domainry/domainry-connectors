@@ -42,6 +42,8 @@ github.com/domainry/domainry-connector-sdk v0.1.30 h1:v7IYhRIeWqqLVI35qvAlUyU17Q
 github.com/domainry/domainry-connector-sdk v0.1.30/go.mod h1:qz3/kdeEmMnQwqa27sAUSQzFkV8SeoxUV5nJqvUMWGw=
 github.com/domainry/domainry-connector-sdk v0.1.31 h1:AcbNQKebuBY4/ad1yVupwGaVz8hT8TqDh4tnOQXL7f8=
 github.com/domainry/domainry-connector-sdk v0.1.31/go.mod h1:qz3/kdeEmMnQwqa27sAUSQzFkV8SeoxUV5nJqvUMWGw=
+github.com/domainry/domainry-connector-sdk v0.1.32 h1:PTjLh3oV3G9gYHBLfOEN9UgGMvqUlQCkAaFtzVm/xao=
+github.com/domainry/domainry-connector-sdk v0.1.32/go.mod h1:qz3/kdeEmMnQwqa27sAUSQzFkV8SeoxUV5nJqvUMWGw=
 github.com/domainry/domainry-foundation v0.2.42 h1:hT41Im3UE1r8fAdDIcXjTeqNv+OE9hLDIcZlD/K2hkk=
 github.com/domainry/domainry-foundation v0.2.42/go.mod h1:bCbrdbJXdUajFikHBusyXbAFmyw6o1da23iZYyqUilo=
 github.com/go-logr/logr v1.2.2/go.mod h1:jdQByPbusPIv2/zmleS9BjJVeZ6kBagPoEUsqbVz/1A=

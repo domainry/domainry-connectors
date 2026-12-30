@@ -67,7 +67,7 @@ func TestRecordJourneys(t *testing.T) {
 			patch := `{"title":"revised"}`
 			switch provider {
 			case "zendesk_guide":
-				patch = `{"article":{"title":"revised"}}`
+				patch = `{"article":{"label_names":["revised"]}}`
 			case "notion_docs":
 				patch = `{"properties":{"revised":{"title":[]}}}`
 			case "help_scout_docs":

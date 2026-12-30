@@ -10,8 +10,15 @@ import (
 
 func TestProjectedWarehouse(t *testing.T) {
 	p := projectData{Objects: []projectObject{{Key: "plan", Fields: map[string]string{"title": "text", "budget": "integer"}}}, facts: sdk.DevelopmentProjection{Object: "plan", Fields: map[string]any{"title": "North", "budget": 7391, "token": "hidden"}}}
-	for _, pair := range []string{"analytics_warehouse/bigquery", "external_database/snowflake"} {
-		result, e := warehouse(p, pair, "sample_query", fields{"query": "SELECT * FROM plan LIMIT 3"})
+	for _, pair := range []string{"analytics_warehouse/bigquery", "external_database/bigquery", "analytics_warehouse/snowflake", "external_database/snowflake"} {
+		if _, e := warehouse(p, pair, "sample_query", fields{"query": "SELECT * FROM plan LIMIT 3"}); e == nil {
+			t.Fatal("unscoped record read")
+		}
+		wrong, e := warehouse(p, pair, "sample_query", fields{"query": "SELECT title,budget FROM plan WHERE title = 'South' LIMIT 2"})
+		if e != nil || wrong["row_count"] != 0 {
+			t.Fatal("unrelated row", wrong, e)
+		}
+		result, e := warehouse(p, pair, "sample_query", fields{"query": "SELECT title,budget FROM plan WHERE title = 'North' LIMIT 2"})
 		if e != nil {
 			t.Fatal(e)
 		}

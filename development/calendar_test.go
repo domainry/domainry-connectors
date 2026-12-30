@@ -89,6 +89,14 @@ func TestBookingProviders(t *testing.T) {
 	for _, pair := range []string{"appointment_scheduling/cal_com", "appointment_scheduling/microsoft_booking", "appointment_scheduling/feishu_calendar"} {
 		b := business{t: t, pair: pair}
 		create := `{"start":"2026-08-01T09:00:00Z","end":"2026-08-01T10:00:00Z","attendee":{"name":"Dev","timeZone":"UTC","email":"demo@example.invalid"},"eventTypeId":1}`
+		switch pair {
+		case "appointment_scheduling/cal_com":
+			create = strings.Replace(create, `"end":"2026-08-01T10:00:00Z",`, `"lengthInMinutes":60,`, 1)
+		case "appointment_scheduling/microsoft_booking":
+			create = `{"start":"2026-08-01T09:00:00Z","end":"2026-08-01T10:00:00Z","customerName":"Dev","customerEmailAddress":"demo@example.invalid","serviceId":"one"}`
+		default:
+			create = `{"start":"2026-08-01T09:00:00Z","end":"2026-08-01T10:00:00Z","timeZone":"UTC","summary":"Review","attendee":{"email":"demo@example.invalid"}}`
+		}
 		b.run("create_booking", create, true)
 		b.run("create_booking", create, false)
 		var snapshot struct{ Slots map[string]any }
@@ -102,7 +110,11 @@ func TestBookingProviders(t *testing.T) {
 				b.run("calendar_availability", `{"calendar_ids":["primary"],"time_zone":"UTC","window":{"start":"2026-08-01T08:00:00Z","end":"2026-08-01T11:00:00Z"}}`, true)
 				continue
 			}
-			b.run("reschedule_scheduled_event", fmt.Sprintf(`{"booking_uid":%q,"start":"2026-08-01T11:00:00Z","end":"2026-08-01T12:00:00Z"}`, id), true)
+			reschedule := fmt.Sprintf(`{"booking_uid":%q,"start":"2026-08-01T11:00:00Z","end":"2026-08-01T12:00:00Z"}`, id)
+			if strings.HasSuffix(pair, "cal_com") {
+				reschedule = strings.Replace(reschedule, `,"end":"2026-08-01T12:00:00Z"`, "", 1)
+			}
+			b.run("reschedule_scheduled_event", reschedule, true)
 			if !strings.Contains(b.run("list_scheduled_events", "{}", true), id) {
 				t.Fatal(pair)
 			}
