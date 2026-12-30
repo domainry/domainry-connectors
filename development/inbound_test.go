@@ -1,0 +1,42 @@
+package development_test
+
+import (
+	dev "github.com/domainry/domainry-connectors/development"
+	"testing"
+)
+
+func TestIncoming(t *testing.T) {
+	cases := map[string]string{
+		"google_workspace/google": "gmail.notification", "collaboration/teams": "created", "collaboration/microsoft_365": "created",
+		"lead_source/tally": "form_response", "website_form/tally": "form_response", "customer_feedback/typeform": "form_response",
+		"collaboration/slack": "message", "collaboration/discord": "interaction", "collaboration/feishu": "im.message.receive_v1", "feishu_collaboration/feishu": "im.message.receive_v1",
+		"feishu_mail/feishu": "feishu_mail.message.notification", "appointment_scheduling/feishu_calendar": "feishu.calendar.event.created",
+		"ecommerce/shopify": "orders.create", "logistics/shopify_fulfillment": "fulfillments.create",
+		"delivery_operations/linear": "issue.create", "accounting/quickbooks": "data_change.invoice.create", "support/zendesk": "ticket.created",
+		"social_message/facebook_messenger": "message", "whatsapp/meta_cloud_api": "message", "telephony/twilio": "message.status.delivered",
+		"event_webinar/zoom_webinar": "webinar.started", "appointment_scheduling/cal_com": "booking_created", "appointment_scheduling/calendly": "invitee.created", "appointment_scheduling/google_calendar": "calendar_events.exists",
+		"kyc_risk/persona": "inquiry.approved", "esign/docusign": "envelope-completed",
+	}
+	for pair, kind := range cases {
+		t.Run(pair, func(t *testing.T) {
+			b := business{t: t, pair: pair}
+			a, err := dev.Bind(constructors[pair])(&b.m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch pair {
+			case "kyc_risk/persona":
+				b.run("create_inquiry", `{"inquiry_template_id":"test"}`, true)
+				b.change("succeed", b.flowID("inquiry"), true)
+			case "esign/docusign":
+				b.run("create_envelope", `{"input":{"status":"sent"}}`, true)
+				b.change("succeed", b.flowID("envelope"), true)
+			default:
+				if err := a.(changer).ChangeScenario(t.Context(), "demo", []byte(`{"action":"receive","inbound":{"reference":"123","text":"order-23","answers":[{"type":"text","text":"order-23"}]}}`)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			verifyEvent(t, &b, kind)
+		})
+	}
+}

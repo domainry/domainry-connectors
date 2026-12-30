@@ -33,14 +33,16 @@ func New(transport connector.Transport) (connector.Adapter, error) {
 }
 
 func (a *provider) TestConnection(ctx context.Context, request connector.TestConnectionRequest) (connector.TestConnectionResult, error) {
-	result, err := a.callTestConnection(ctx, connector.CallRequest{
-		ConnectorKey: ConnectorKey, ProviderKey: ProviderKey, OperationKey: "test_connection",
-		Connection: request.Connection, Secrets: request.Secrets, Principal: request.Principal,
-	})
+	plan, err := resourcePlan(request.Connection.Config)
 	if err != nil {
 		return connector.TestConnectionResult{}, err
 	}
-	return connector.TestConnectionResult{Connected: true, Details: result.Payload}, nil
+	call := connector.CallRequest{ConnectorKey: ConnectorKey, ProviderKey: ProviderKey, OperationKey: "test_connection", Connection: request.Connection, Secrets: request.Secrets, Principal: request.Principal}
+	result, err := a.callTestConnection(ctx, call)
+	if err != nil {
+		return connector.TestConnectionResult{}, err
+	}
+	return a.checkResources(ctx, call, plan, result.Payload)
 }
 
 var _ connector.ConnectionTester = (*provider)(nil)

@@ -55,7 +55,8 @@ func (*provider) ValidateConfig(connection connector.Connection) error {
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && !(parsed.Scheme == "http" && isLoopbackHost(parsed.Hostname()))) {
 		return connector.PermanentError("stripe.base_url_invalid", errors.New("HTTPS or loopback HTTP base URL is required"))
 	}
-	return nil
+	_, err = resourcePlan(connection.Config)
+	return err
 }
 
 func isLoopbackHost(host string) bool {

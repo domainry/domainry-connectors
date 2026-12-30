@@ -50,7 +50,7 @@ func TestCompleteDescriptorAndContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprintf("%x", sha256.Sum256(raw))
-	const want = "bab53ffb01431a95bbaf14a0f9f06ddf645a1fb0c89b56591c0a6b5b024dc2cf"
+	const want = "e1b0d5422cc4bbbf559357fa82c8743fc33160779409dc6ae1e1ba876d77ddac"
 	if got != want {
 		t.Fatalf("descriptor SHA-256=%s", got)
 	}

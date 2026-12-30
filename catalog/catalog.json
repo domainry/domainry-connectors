@@ -1,9 +1,9 @@
 {
   "contract_version": "domainry-official-connector-catalog-v2",
   "sdk": {
-    "version": "v0.1.0-dev.21",
-    "contract_version": "connector-contract-v21",
-    "contract_sha256": "5f6a6cba1f3def1d850219fa482130e70d04a7836ee2b5412656d4a2fba9480e"
+    "version": "v0.1.0-dev.25",
+    "contract_version": "connector-contract-v25",
+    "contract_sha256": "8c07a2970518520004a7dd72eefe107565cbe4ef4f55251018a61f83ccbedc65"
   },
   "providers": [
     {
@@ -752,11 +752,11 @@
     {
       "connector_key": "collaboration",
       "provider_key": "discord",
-      "provider_revision": "1.0.0",
+      "provider_revision": "1.2.0",
       "import_path": "github.com/domainry/domainry-connectors/providers/collaboration/discord",
       "package_name": "discord",
       "constructor": "New",
-      "descriptor_sha256": "b237638b4ea17d6bd26501dfe98b915f97fa6da9e92416a056408a442b86a81a",
+      "descriptor_sha256": "bfc507249e8a6121c6a5af4c574c3c1fbdc8c0ac9150c0238a89c48576f3314f",
       "verification": {
         "contract_version": "domainry-provider-verification-v1",
         "profile": "collaboration_discord_deterministic_v1",
@@ -1771,7 +1771,7 @@
         "contract_version": "domainry-provider-verification-v1",
         "profile": "email_ses_deterministic_v1",
         "mode": "deterministic",
-        "manifest_sha256": "e2b8236cb2b6fba2e9c9d7de454db0de39d31ae29570b97a61fda4c9b23f9481",
+        "manifest_sha256": "78433f0e30c7502df8d5bb61811963ed8d636ce2759543e36e798717708c6c7c",
         "suites": [
           "adapter_contract",
           "error_classification",
@@ -3234,11 +3234,11 @@
     {
       "connector_key": "knowledge_base",
       "provider_key": "http_api",
-      "provider_revision": "1.5.0",
+      "provider_revision": "1.6.1",
       "import_path": "github.com/domainry/domainry-connectors/providers/knowledge_base/http_api",
       "package_name": "httpapi",
       "constructor": "New",
-      "descriptor_sha256": "6b2347005cb4cc3940294aac8499bf78ccc14b41555eda4c1531ba2d6e7b32b7",
+      "descriptor_sha256": "e988cceb5402d3c1156d6315425a01298c7d25765dc7c0962643ef5a446e6fc7",
       "verification": {
         "contract_version": "domainry-provider-verification-v1",
         "profile": "knowledge_base_http_api_deterministic_v1",
@@ -4306,11 +4306,11 @@
     {
       "connector_key": "payment",
       "provider_key": "stripe",
-      "provider_revision": "0.1.0",
+      "provider_revision": "0.2.0",
       "import_path": "github.com/domainry/domainry-connectors/providers/payment/stripe",
       "package_name": "stripe",
       "constructor": "New",
-      "descriptor_sha256": "bab53ffb01431a95bbaf14a0f9f06ddf645a1fb0c89b56591c0a6b5b024dc2cf",
+      "descriptor_sha256": "e1b0d5422cc4bbbf559357fa82c8743fc33160779409dc6ae1e1ba876d77ddac",
       "verification": {
         "contract_version": "domainry-provider-verification-v1",
         "profile": "payment_stripe_deterministic_v1",

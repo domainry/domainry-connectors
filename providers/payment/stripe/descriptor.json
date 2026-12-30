@@ -1,7 +1,7 @@
 {
   "connector_key": "payment",
   "provider_key": "stripe",
-  "provider_revision": "0.1.0",
+  "provider_revision": "0.2.0",
   "config_fields": [
     {
       "key": "base_url",
@@ -29,6 +29,58 @@
     {
       "key": "cancel_url",
       "name": "Cancel URL",
+      "type": "text",
+      "required": false,
+      "validation": {}
+    },
+    {
+      "key": "probe_expected_mode",
+      "name": "Expected key environment",
+      "type": "select",
+      "required": false,
+      "validation": {
+        "options": [
+          "test",
+          "live"
+        ]
+      }
+    },
+    {
+      "key": "probe_price_id",
+      "name": "Price ID to check",
+      "type": "text",
+      "required": false,
+      "validation": {}
+    },
+    {
+      "key": "probe_price_type",
+      "name": "Expected price type",
+      "type": "select",
+      "required": false,
+      "validation": {
+        "options": [
+          "one_time",
+          "recurring"
+        ]
+      }
+    },
+    {
+      "key": "probe_webhook_id",
+      "name": "Webhook endpoint ID to check",
+      "type": "text",
+      "required": false,
+      "validation": {}
+    },
+    {
+      "key": "probe_webhook_url",
+      "name": "Expected HTTPS callback URL",
+      "type": "text",
+      "required": false,
+      "validation": {}
+    },
+    {
+      "key": "probe_webhook_events",
+      "name": "Required event types (comma-separated)",
       "type": "text",
       "required": false,
       "validation": {}
