@@ -29,7 +29,7 @@ func (s *state) bank(p projectData, op string, in fields) (fields, error) {
 	}
 	// The first two entries are available on day zero. Advancing the
 	// development clock one day at a time reveals a correction and a removal.
-	end := 2 + min(2, int((s.Clock-projectEpoch)/86400))
+	end := 2 + min(5, int((s.Clock-projectEpoch)/86400))
 	start := 0
 	prefix := "sync_" + fingerprint(account) + "_"
 	if c := textField(in, "cursor"); c != "" {
@@ -46,10 +46,17 @@ func (s *state) bank(p projectData, op string, in fields) (fields, error) {
 	stop := min(end, start+count)
 	out := fields{"added": []fields{}, "modified": []fields{}, "removed": []fields{}, "next_cursor": prefix + strconv.Itoa(stop), "has_more": stop < end, "accounts": []fields{{"account_id": account, "name": p.Objects[0].Name}}}
 	for i := start; i < stop; i++ {
-		kind := []string{"added", "added", "modified", "removed"}[i]
+		kind := []string{"added", "added", "modified", "removed", "added", "added", "added"}[i]
 		t := fields{"account_id": account, "transaction_id": fmt.Sprintf("%s_tx_%d", account, i%2+1)}
-		if kind != "removed" {
-			t["name"] = p.label(i % 2)
+		if i >= 4 {
+			t["transaction_id"] = fmt.Sprintf("%s_tx_%d", account, i-1)
+			t["name"] = []string{"Settlement", "Processing fee", "Refund"}[i-4]
+			t["amount"] = []float64{-120, 3.60, 120}[i-4]
+			t["date"] = fmt.Sprintf("2026-01-%02d", i)
+			t["iso_currency_code"] = "USD"
+			t["pending"] = false
+		} else if kind != "removed" {
+			t["name"] = []string{"Merchant charge", "Bank transfer"}[i%2]
 			t["amount"] = []int{100, 50, 120}[i]
 			t["date"] = "2026-01-01"
 			t["iso_currency_code"] = "USD"
@@ -81,6 +88,11 @@ func (s *state) shop(p projectData, op string, in fields) (fields, error) {
 			row["displayFulfillmentStatus"] = "UNFULFILLED"
 			row["totalPriceSet"] = fields{"shopMoney": money}
 			row["customer"] = customer
+			row["lineItems"] = fields{"nodes": []fields{{"quantity": 1, "product": fields{"id": fmt.Sprintf("gid://shopify/Product/%d", i+1)}, "variant": fields{"id": fmt.Sprintf("gid://shopify/ProductVariant/%d", i+1)}}}}
+			if i == 0 && s.Clock >= projectEpoch+86400*5 {
+				row["displayFinancialStatus"] = "REFUNDED"
+				row["refunds"] = []fields{{"id": "gid://shopify/Refund/" + fingerprint(id), "totalRefundedSet": fields{"shopMoney": money}}}
+			}
 		case "products":
 			row["title"] = name
 			row["handle"] = p.Objects[i%len(p.Objects)].Key + "-" + strconv.Itoa(i+1)
@@ -117,7 +129,11 @@ func (s *state) shop(p projectData, op string, in fields) (fields, error) {
 	}
 	prefix := map[string]string{"products": "Product", "customers": "Customer", "orders": "Order"}[kind]
 	for i := 0; i < p.count(); i++ {
-		add(fmt.Sprintf("gid://shopify/%s/%d", prefix, i+1), p.label(i), stampAt(projectEpoch), i)
+		id := fmt.Sprintf("gid://shopify/%s/%d", prefix, i+1)
+		if i == 0 && kind == "orders" && p.external != "" {
+			id = "gid://shopify/Order/" + p.external
+		}
+		add(id, p.label(i), stampAt(projectEpoch), i)
 	}
 	page, next, e := pageRows(rows, in)
 	return fields{"data": fields{kind: fields{"nodes": page, "pageInfo": fields{"hasNextPage": next != "", "endCursor": next}}}}, e

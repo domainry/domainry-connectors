@@ -3,6 +3,7 @@ package development
 import (
 	"bytes"
 	"compress/zlib"
+	"encoding/json"
 	sdk "github.com/domainry/domainry-connector-sdk"
 	"testing"
 )
@@ -36,5 +37,31 @@ func TestExpenseDocument(t *testing.T) {
 	}
 	if _, e := expense([]byte("abc")); e == nil {
 		t.Fatal("invented expense")
+	}
+}
+
+func TestIndependentBankHistoryAndRefund(t *testing.T) {
+	p := projectData{Key: "sale", Objects: []projectObject{{Key: "order", Name: "Order"}}}
+	s := state{Clock: projectEpoch, Namespace: "test"}
+	b, e := s.bank(p, "sync_transactions", fields{})
+	if e != nil {
+		t.Fatal(e)
+	}
+	s.Clock += 5 * 86400
+	later, e := s.bank(p, "sync_transactions", fields{"cursor": b["next_cursor"]})
+	if e != nil {
+		t.Fatal(e)
+	}
+	added := later["added"].([]fields)
+	if len(added) != 3 || added[0]["amount"].(float64)+added[2]["amount"].(float64) != 0 || added[1]["amount"] != 3.60 {
+		t.Fatal(later)
+	}
+	shop, e := s.shop(p, "list_orders", fields{})
+	if e != nil {
+		t.Fatal(e)
+	}
+	raw, _ := json.Marshal(shop)
+	if !bytes.Contains(raw, []byte("REFUNDED")) || !bytes.Contains(raw, []byte("ProductVariant/1")) {
+		t.Fatal(string(raw))
 	}
 }

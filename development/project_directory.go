@@ -10,7 +10,11 @@ import (
 )
 
 func fixtureUser(p projectData, i int) fields {
-	return fields{"id": i + 1, "fullname": p.label(i), "firstname": p.Objects[i%len(p.Objects)].Name, "lastname": strconv.Itoa(i + 1), "username": fmt.Sprintf("student%d", i+1), "email": fmt.Sprintf("demo%d@example.invalid", i+1)}
+	person := p.Objects[i%len(p.Objects)].Name
+	if p.current(p.Objects[0]) {
+		person = "Member"
+	}
+	return fields{"id": i + 1, "fullname": fmt.Sprintf("%s %d", person, i+1), "firstname": person, "lastname": strconv.Itoa(i + 1), "username": fmt.Sprintf("student%d", i+1), "email": fmt.Sprintf("demo%d@example.invalid", i+1)}
 }
 func (s *state) directory(p projectData, op string, in fields) (fields, error) {
 	rows := []fields{}
@@ -172,14 +176,18 @@ func (s *state) feedback(p projectData, op string, in fields) (fields, error) {
 	}
 	trust := s.Pair == "customer_feedback/trustpilot"
 	survey := s.Pair == "customer_feedback/surveymonkey"
+	label := obj.Name
+	if p.current(obj) {
+		label = p.label(0)
+	}
 	if op == "get_form" {
 		if trust {
 			return fields{"id": p.Key, "displayName": obj.Name, "score": fields{"trustScore": 4.5}}, nil
 		}
 		if survey {
-			return fields{"id": id, "title": obj.Name, "pages": []fields{{"id": "1", "questions": questions}}}, nil
+			return fields{"id": id, "title": label, "pages": []fields{{"id": "1", "questions": questions}}}, nil
 		}
-		return fields{"id": id, "title": obj.Name, "fields": questions}, nil
+		return fields{"id": id, "title": label, "fields": questions}, nil
 	}
 	rows := []fields{}
 	for i := 0; i < p.count(); i++ {

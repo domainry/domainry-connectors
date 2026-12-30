@@ -154,7 +154,7 @@ func (s *state) resourceCall(p projectData, op string, in fields) (fields, error
 	case "sso/oidc":
 		for i := 0; i < p.count(); i++ {
 			u := fixtureUser(p, i)
-			rows = append(rows, fields{"sub": fmt.Sprintf("%s_%d", p.Key, i+1), "name": p.label(i), "email": u["email"], "email_verified": true})
+			rows = append(rows, fields{"sub": fmt.Sprintf("%s_%d", p.Key, i+1), "name": u["fullname"], "email": u["email"], "email_verified": true})
 		}
 		return fields{"users": rows}, nil
 	case "map_address/nominatim":
@@ -215,6 +215,13 @@ func (s *state) resourceCall(p projectData, op string, in fields) (fields, error
 			return nil, denied
 		}
 		data := p.row(o, 0)
+		if p.current(o) {
+			for k, v := range args {
+				if expected, ok := data[k]; ok && fmt.Sprint(v) != fmt.Sprint(expected) {
+					return nil, sdk.PermanentError("development.tool_conflict", denied)
+				}
+			}
+		}
 		if s.Pair == "mcp_tool/mcp" {
 			if in["approved"] != true {
 				return nil, sdk.PermanentError("development.approval_required", denied)
@@ -268,7 +275,7 @@ func (s *state) resourceCall(p projectData, op string, in fields) (fields, error
 		return fields{"search_id": fingerprint(query), "items": page, "scope": "ranked_results", "truncated": next != "", "warnings": []string{}}, e
 	case "openai/openai":
 		input := textField(in, "input")
-		if input == "" {
+		if strings.TrimSpace(input) == "" || num(in, "max_output_tokens", 0) < 0 || num(in, "max_output_tokens", 0) > 1000000 {
 			return nil, denied
 		}
 		for _, obj := range p.Objects {
@@ -279,7 +286,10 @@ func (s *state) resourceCall(p projectData, op string, in fields) (fields, error
 		}
 		raw, _ := json.Marshal(p.row(o, 0))
 		txt := string(raw)
-		id := "resp_dev_" + fingerprint(p.Key+input)
+		if n := num(in, "max_output_tokens", 0); n > 0 && len([]rune(txt)) > n*4 {
+			return nil, sdk.PermanentError("development.output_limit", denied)
+		}
+		id := "resp_dev_" + fingerprint(p.Key+input+textField(in, "instructions")+txt)
 		return fields{"id": id, "status": "completed", "output_text": txt, "provider_response": fields{"id": id, "status": "completed", "output": []fields{{"type": "message", "role": "assistant", "content": []fields{{"type": "output_text", "text": txt}}}}}}, nil
 	}
 	return nil, denied
