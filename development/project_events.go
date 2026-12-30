@@ -88,7 +88,7 @@ func (s *state) shop(p projectData, op string, in fields) (fields, error) {
 			row["displayFulfillmentStatus"] = "UNFULFILLED"
 			row["totalPriceSet"] = fields{"shopMoney": money}
 			row["customer"] = customer
-			row["lineItems"] = fields{"nodes": []fields{{"quantity": 1, "product": fields{"id": fmt.Sprintf("gid://shopify/Product/%d", i+1)}, "variant": fields{"id": fmt.Sprintf("gid://shopify/ProductVariant/%d", i+1)}}}}
+			row["lineItems"] = fields{"nodes": []fields{{"quantity": p.quantity(), "product": fields{"id": fmt.Sprintf("gid://shopify/Product/%d", i+1)}, "variant": fields{"id": fmt.Sprintf("gid://shopify/ProductVariant/%d", i+1)}}}}
 			if i == 0 && s.Clock >= projectEpoch+86400*5 {
 				row["displayFinancialStatus"] = "REFUNDED"
 				row["refunds"] = []fields{{"id": "gid://shopify/Refund/" + fingerprint(id), "totalRefundedSet": fields{"shopMoney": money}}}

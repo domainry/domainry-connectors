@@ -275,7 +275,7 @@ func TestCoverage(t *testing.T) {
 				t.Error(pair, op.Key)
 			}
 			t.Log("coverage", pair, op.Key, kinds[op.Key], op.Mode, op.ContractSHA256)
-			if kinds[op.Key] != "sample" && !dev.UsesProjectData(pair) {
+			if kinds[op.Key] != "sample" && dev.DevelopmentPath(pair, op.Key) != "project" && !dev.UsesProjectData(pair) {
 				continue
 			}
 			// This exercises matching only. The fixture is a marker, not an assertion

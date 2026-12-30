@@ -2,6 +2,7 @@ package development
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -31,6 +32,7 @@ func bookingOperation(pair, op string) bool {
 }
 
 type slot struct {
+	Meeting   string    `json:"meeting,omitempty"`
 	ID        string    `json:"id"`
 	Start     time.Time `json:"start"`
 	End       time.Time `json:"end"`
@@ -199,7 +201,9 @@ func (s *state) booking(r sdk.CallRequest, in fields) (any, error) {
 				return nil, denied
 			}
 		}
-		return fields{"event_id": id, "join_url": "https://capture.invalid/meeting/" + id, "attendees": people, "provider": "feishu_calendar"}, nil
+		b.Meeting = fmt.Sprintf("%09d", s.Sequence+100000000)
+		s.Slots[id] = b
+		return fields{"event_id": id, "join_url": "https://capture.invalid/meeting/" + b.Meeting, "attendees": people, "provider": "feishu_calendar"}, nil
 	default:
 		return b.native(s.Pair), nil
 	}

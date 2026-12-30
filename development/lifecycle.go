@@ -14,6 +14,7 @@ import (
 // Persist only operational references and amounts. Documents, personal
 // identity evidence and signing credentials never enter the scenario.
 type flow struct {
+	Parent    string `json:"parent,omitempty"`
 	ID        string `json:"id"`
 	Object    string `json:"object"`
 	Status    string `json:"status"`

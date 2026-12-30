@@ -65,7 +65,18 @@ func (s *state) books(op string, in fields) (fields, error) {
 	table := s.collection(kind)
 	if verb == "list" {
 		if in["changed_since"] != nil {
-			return nil, denied
+			since, e := time.Parse(time.RFC3339, textField(in, "changed_since"))
+			if e != nil {
+				return nil, denied
+			}
+			filtered := collection{}
+			for id, row := range table {
+				at, e := time.Parse(time.RFC3339, textField(objectField(row, "MetaData"), "LastUpdatedTime"))
+				if e == nil && at.After(since) {
+					filtered[id] = row
+				}
+			}
+			table = filtered
 		}
 		page, err := table.page(in)
 		if err != nil {
@@ -84,6 +95,7 @@ func (s *state) books(op string, in fields) (fields, error) {
 			return nil, denied
 		}
 		maps.Copy(row, in)
+		row["MetaData"] = fields{"LastUpdatedTime": stampAt(s.Clock)}
 		row["SyncToken"] = strconv.Itoa(token + 1)
 		return fields{kind: row}, nil
 	}
@@ -114,6 +126,7 @@ func (s *state) books(op string, in fields) (fields, error) {
 	s.Sequence++
 	id := strconv.FormatInt(s.Sequence, 10)
 	in["Id"], in["SyncToken"] = id, "0"
+	in["MetaData"] = fields{"LastUpdatedTime": stampAt(s.Clock)}
 	table[id] = in
 	return fields{kind: in}, nil
 }
@@ -135,10 +148,21 @@ func (s *state) product(op string, in fields) (fields, error) {
 		return fields{"status": 1}, nil
 	}
 	selected := collection{}
-	if in["after"] != nil || in["before"] != nil {
-		return nil, denied
+	bounds := map[string]time.Time{}
+	for _, k := range []string{"after", "before"} {
+		if in[k] != nil {
+			t, e := time.Parse(time.RFC3339, textField(in, k))
+			if e != nil {
+				return nil, denied
+			}
+			bounds[k] = t
+		}
 	}
 	for id, e := range events {
+		at, err := time.Parse(time.RFC3339, textField(e, "timestamp"))
+		if err != nil || in["after"] != nil && !at.After(bounds["after"]) || in["before"] != nil && !at.Before(bounds["before"]) {
+			continue
+		}
 		if in["event"] != nil && in["event"] != e["event"] || in["distinct_id"] != nil && in["distinct_id"] != e["distinct_id"] {
 			continue
 		}

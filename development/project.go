@@ -13,11 +13,13 @@ import (
 
 // Project metadata contains no records, credentials, example prompts or environment values.
 type projectData struct {
-	facts    sdk.DevelopmentProjection
-	external string
-	Tools    map[string]projectTool `json:"tools,omitempty"`
-	Key      string                 `json:"key"`
-	Objects  []projectObject        `json:"objects"`
+	facts       sdk.DevelopmentProjection
+	external    string
+	order       string
+	OrderSource string                 `json:"order_source,omitempty"`
+	Tools       map[string]projectTool `json:"tools,omitempty"`
+	Key         string                 `json:"key"`
+	Objects     []projectObject        `json:"objects"`
 }
 type projectTool struct {
 	Object     string   `json:"object"`
@@ -125,7 +127,7 @@ func (p projectData) seedInbound(s *state, v *inbound) {
 		if v.Reference == "" {
 			v.Reference = strconv.FormatUint(uint64(s.Sequence)+1000, 10)
 		}
-	case "customer_feedback/typeform":
+	case "lead_source/tally", "website_form/tally", "customer_feedback/typeform":
 		o := p.Objects[0]
 		if v.Reference == "" {
 			v.Reference = o.Key
@@ -145,6 +147,18 @@ func (p projectData) seedInbound(s *state, v *inbound) {
 				if k == "title" || k == "label" || k == "name" {
 					value = v.Text
 				} else if row[k] == nil {
+					continue
+				}
+				if s.Pair != "customer_feedback/typeform" {
+					typ := map[string]string{"integer": "INPUT_NUMBER", "number": "INPUT_NUMBER", "boolean": "CHECKBOXES", "email": "INPUT_EMAIL", "date": "INPUT_DATE"}[o.Fields[k]]
+					if typ == "" {
+						typ = "INPUT_TEXT"
+					}
+					answer := row[k]
+					if typ == "INPUT_TEXT" {
+						answer = value
+					}
+					v.Answers = append(v.Answers, fields{"key": k, "label": k, "type": typ, "value": answer})
 					continue
 				}
 				v.Answers = append(v.Answers, fields{"type": "text", "text": value, "field": fields{"id": k, "ref": k}})
@@ -317,6 +331,9 @@ func (p *projectData) applyProjection(facts sdk.DevelopmentProjection, c sdk.Con
 		p.Objects[0], p.Objects[i] = p.Objects[i], p.Objects[0]
 		p.facts = facts
 		if facts.Record != "" {
+			if identifier.MatchString(p.OrderSource) {
+				p.order = (sdk.DevelopmentTarget{Tenant: c.TenantID, Connection: p.OrderSource, Object: o.Key, Record: facts.Record}).ExternalReference()
+			}
 			p.external = (sdk.DevelopmentTarget{Tenant: c.TenantID, Connection: c.Key, Object: o.Key, Record: facts.Record}).ExternalReference()
 		}
 		return nil

@@ -161,13 +161,28 @@ func (a *adapter) Call(ctx context.Context, r sdk.CallRequest) (sdk.CallResult, 
 		if st.Fault != "" {
 			return nil, sdk.PermanentError("development."+st.Fault, denied)
 		}
-		if projectOperation(a.pair, r.OperationKey) {
-			p := defaults.projectFor(a.pair)
-			if facts, ok := sdk.DevelopmentProjectionFromContext(ctx); ok && defaults.Project != nil {
-				if err := p.applyProjection(facts, r.Connection); err != nil {
-					return nil, err
-				}
+		p := defaults.projectFor(a.pair)
+		if facts, ok := sdk.DevelopmentProjectionFromContext(ctx); ok && defaults.Project != nil {
+			if err := p.applyProjection(facts, r.Connection); err != nil {
+				return nil, err
 			}
+		}
+		if defaults.Project != nil && a.pair == "feishu_mail/feishu" && len(st.Mailbox) == 0 && r.OperationKey == "mail_list" {
+			if err := st.inboundMail(st.id("mail"), p.label(0)); err != nil {
+				return nil, err
+			}
+		}
+		if defaults.Project != nil && a.pair == "whatsapp/meta_cloud_api" && r.OperationKey == "send_message" {
+			in, e := readInput(r.Payload)
+			if e != nil {
+				return nil, e
+			}
+			tpl := objectField(objectField(in, "provider_payload"), "template")
+			if tpl != nil && (textField(tpl, "name") != p.Objects[0].Key+"_notice" || textField(objectField(tpl, "language"), "code") != "en_US") {
+				return nil, denied
+			}
+		}
+		if projectOperation(a.pair, r.OperationKey) || contextRead(a.pair, r.OperationKey) {
 			// An explicit sample set makes matching strict for that operation.
 			strict := false
 			for _, x := range st.Samples {
@@ -179,7 +194,16 @@ func (a *adapter) Call(ctx context.Context, r sdk.CallRequest) (sdk.CallResult, 
 			if strict {
 				result, err = st.lookup(r)
 			} else {
-				result, err = st.projectCall(p, r)
+				if contextRead(a.pair, r.OperationKey) {
+					var out fields
+					out, err = st.contextRead(p, r)
+					if err == nil {
+						result.Payload, err = json.Marshal(out)
+						result.ResponseRef = "dev_" + fingerprint(st.Namespace+"/"+r.OperationKey+"/"+r.RequestRef)
+					}
+				} else {
+					result, err = st.projectCall(p, r)
+				}
 			}
 			if err != nil {
 				return nil, err
@@ -196,7 +220,7 @@ func (a *adapter) Call(ctx context.Context, r sdk.CallRequest) (sdk.CallResult, 
 		if recordOperation(a.pair, r.OperationKey) || mailboxOperation(a.pair, r.OperationKey) {
 			var payload any
 			if recordOperation(a.pair, r.OperationKey) {
-				payload, err = st.records(r)
+				payload, err = st.scopedRecords(p, r)
 			} else {
 				payload, err = st.mail(r)
 			}

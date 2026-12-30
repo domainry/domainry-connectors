@@ -191,3 +191,11 @@ func (s *state) writeMail(r sdk.CallRequest) (any, error) {
 	w.record(fmt.Sprintf("%d recipients", len(msg.To)+len(msg.CC)+len(msg.BCC)), "", len(msg.Text))
 	return result, result.Validate(r.OperationKey, r.RequestRef, replyTo)
 }
+
+func (s *state) inboundMail(id, subject string) error {
+	if s.findMail(id) != nil {
+		return nil
+	}
+	summary := mail.Summary{ID: id, ThreadID: id, InternetMessageID: "<" + fingerprint(id) + "@example.invalid>", From: []mail.Address{{Address: "sender@example.invalid"}}, To: []mail.Address{{Address: "owner@example.invalid"}}, CC: []mail.Address{}, ReplyTo: []mail.Address{}, Subject: subject, SentAt: stampAt(s.Clock), IsDraft: new(bool), MetadataComplete: true}
+	return s.receive(letter{Message: mail.Message{Summary: summary, Body: mail.Body{Text: subject, Complete: true, OmittedReasons: []string{}}}})
+}

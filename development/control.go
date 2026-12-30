@@ -54,6 +54,9 @@ func (s *state) id(prefix string) string {
 	return fmt.Sprintf("%s_%s%012d", prefix, s.Namespace, s.Sequence)
 }
 func (s *state) emit(kind string, v any) {
+	if s.Pair == stripe {
+		s.post(kind, v)
+	}
 	id := s.id("evt")
 	body, _ := json.Marshal(map[string]any{"id": id, "object": "event", "type": kind, "created": s.Clock, "livemode": false, "data": map[string]any{"object": v}})
 	s.Events = append(s.Events, event{ID: id, Type: kind, Body: body})
@@ -106,7 +109,7 @@ func (a *adapter) ChangeGranted(ctx context.Context, key string, input []byte, g
 				return nil, err
 			}
 		case "receive":
-			if cmd.Inbound != nil && UsesProjectData(a.pair) {
+			if cmd.Inbound != nil && UsesBusinessContext(a.pair) {
 				a.defaults[key].projectFor(a.pair).seedInbound(s, cmd.Inbound)
 			}
 			if cmd.Inbound == nil || grants != nil && grants["event/"+a.fixtureType()] == "" || s.fixture(*cmd.Inbound) != nil {
@@ -282,7 +285,7 @@ func (a *adapter) PreviewConnection(key string, raw []byte, grants map[string]st
 			continue
 		}
 		kind := "scenario"
-		if a.sampled[o.Key] && !projectOperation(a.pair, o.Key) {
+		if a.sampled[o.Key] && !projectOperation(a.pair, o.Key) && !contextRead(a.pair, o.Key) {
 			kind = "sample"
 		}
 		count := 0
@@ -291,9 +294,13 @@ func (a *adapter) PreviewConnection(key string, raw []byte, grants map[string]st
 				count++
 			}
 		}
-		operations = append(operations, map[string]any{"operation": o.Key, "mode": o.Mode, "contract_sha256": o.ContractSHA256, "kind": kind, "examples": count})
+		path := DevelopmentPath(a.pair, o.Key)
+		if count > 0 && (kind == "sample" || path == "project") {
+			path = "replay"
+		}
+		operations = append(operations, map[string]any{"operation": o.Key, "mode": o.Mode, "contract_sha256": o.ContractSHA256, "kind": kind, "path": path, "examples": count})
 	}
-	return json.Marshal(map[string]any{"resources": st.resources(), "event_types": kinds, "inbound": inbound, "fault": st.Fault, "operations": operations, "provider": a.pair, "clock": st.Clock, "inbox": inbox, "events": summaries})
+	return json.Marshal(map[string]any{"resources": st.resources(), "event_types": kinds, "inbound": inbound, "targeted": EventTarget(a.pair) != nil, "fault": st.Fault, "operations": operations, "provider": a.pair, "clock": st.Clock, "inbox": inbox, "events": summaries})
 }
 
 // DrainScenarioEvents advances a private acknowledgement only after normal

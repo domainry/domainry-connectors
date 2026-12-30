@@ -52,6 +52,9 @@ func (s *state) fixture(seed inbound) error {
 	var body fields
 	switch s.Pair {
 	case workspace:
+		if err := s.inboundMail(id, seed.Text); err != nil {
+			return err
+		}
 		data, _ := json.Marshal(fields{"emailAddress": "owner@example.invalid", "historyId": len(s.Mailbox) + 1})
 		body = fields{"subscription": localSubscription, "message": fields{"messageId": id, "publishTime": stamp, "data": base64.StdEncoding.EncodeToString(data)}}
 	case "collaboration/teams", "collaboration/microsoft_365":
@@ -73,6 +76,9 @@ func (s *state) fixture(seed inbound) error {
 			payload = fields{"calendar_id": "primary", "calendar_event_id": ref, "change_type": "create", "user_id_list": []fields{{"open_id": "local"}}}
 		}
 		if s.Pair == "feishu_mail/feishu" {
+			if err := s.inboundMail(ref, seed.Text); err != nil {
+				return err
+			}
 			native = "mail.user_mailbox.event.message_received_v1"
 			payload = fields{"mail_address": "owner@example.invalid", "message_id": ref}
 		}
@@ -80,8 +86,18 @@ func (s *state) fixture(seed inbound) error {
 	case "ecommerce/shopify", "logistics/shopify_fulfillment":
 		body = fields{"id": ref, "created_at": stamp, "name": seed.Text}
 	case "delivery_operations/linear":
+		if row := s.collection("tasks")[ref]; row == nil {
+			s.collection("tasks")[ref] = fields{"id": ref, "title": seed.Text}
+		} else {
+			seed.Text = textField(row, "title")
+		}
 		body = fields{"action": "create", "type": "Issue", "data": fields{"id": ref, "title": seed.Text}}
 	case "support/zendesk":
+		if row := s.collection("tickets")[ref]; row == nil {
+			s.collection("tickets")[ref] = fields{"id": ref, "subject": seed.Text}
+		} else {
+			seed.Text = textField(row, "subject")
+		}
 		body = fields{"id": id, "type": kind, "detail": fields{"id": ref, "subject": seed.Text}}
 	case "accounting/quickbooks":
 		body = fields{"eventNotifications": []fields{{"realmId": "local", "dataChangeEvent": fields{"entities": []fields{{"name": "Invoice", "operation": "Create", "id": ref, "lastUpdated": stamp}}}}}}
