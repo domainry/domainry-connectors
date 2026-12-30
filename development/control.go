@@ -93,7 +93,7 @@ func (a *adapter) ChangeGranted(ctx context.Context, key string, input []byte, g
 			s.initialize(key)
 		case "fault":
 			switch cmd.ID {
-			case "", "rejected", "unavailable", "subscription_expired":
+			case "", "rejected", "timeout", "unavailable", "subscription_expired":
 				s.Fault = cmd.ID
 			default:
 				return nil, denied

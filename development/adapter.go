@@ -151,6 +151,10 @@ func (a *adapter) Call(ctx context.Context, r sdk.CallRequest) (sdk.CallResult, 
 		if err := defaults.seed(st); err != nil {
 			return nil, err
 		}
+		if st.Fault == "timeout" {
+			// Inject the transport outcome without sleeping in a storage transaction.
+			return nil, sdk.RetryableError("development.timeout", context.DeadlineExceeded)
+		}
 		if st.Fault == "unavailable" {
 			return nil, sdk.RetryableError("development.unavailable", denied)
 		}

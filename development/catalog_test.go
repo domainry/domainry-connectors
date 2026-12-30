@@ -338,6 +338,10 @@ func TestOutbound(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			set("timeout")
+			if _, err := m.call(t, build, tc.op, tc.input); err == nil {
+				t.Fatal("timeout accepted")
+			}
 			set("unavailable")
 			if _, err := m.call(t, build, tc.op, tc.input); err == nil {
 				t.Fatal("did not fail")
