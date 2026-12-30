@@ -46,7 +46,7 @@ func (d defaults) valid(pair string) bool {
 			if err != nil || addr.Address != target || !strings.HasSuffix(target, "@example.invalid") {
 				return false
 			}
-		case slack:
+		case slack, "collaboration/feishu":
 			if strings.ContainsAny(target, "@/\r\n ") {
 				return false
 			}
@@ -79,17 +79,23 @@ func (d defaults) preview(s *state, r sdk.CallRequest) {
 		return
 	}
 	var v struct {
-		To                       []string
-		Recipient, Subject, Text string
+		To                                []string
+		Recipient, Subject, Text, Message string
 	}
-	if json.Unmarshal(r.Payload, &v) != nil || v.Text == "" || len(v.Text) > 8192 || len(v.Subject) > 256 {
+	if json.Unmarshal(r.Payload, &v) != nil {
+		return
+	}
+	if s.Pair == "collaboration/feishu" && strings.TrimSpace(v.Message) != "" {
+		v.Text = v.Message
+	}
+	if v.Text == "" || len(v.Text) > 8192 || len(v.Subject) > 256 {
 		return
 	}
 	var target string
 	switch {
 	case s.Pair == smtp && m.Operation == "send_email" && len(v.To) == 1:
 		target = v.To[0]
-	case s.Pair == slack && m.Operation == "send_message":
+	case (s.Pair == slack || s.Pair == "collaboration/feishu") && m.Operation == "send_message":
 		target = v.Recipient
 	default:
 		return

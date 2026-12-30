@@ -182,6 +182,7 @@ func (a *adapter) Call(ctx context.Context, r sdk.CallRequest) (sdk.CallResult, 
 			if err != nil {
 				return nil, err
 			}
+			defaults.preview(st, r)
 			return json.Marshal(st)
 		}
 		r.Connection.Config, r.Secrets = settings(a.pair)

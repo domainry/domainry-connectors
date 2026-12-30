@@ -98,11 +98,27 @@ func (w *wire) stripeRequest(r sdk.HTTPRequest) (sdk.HTTPResponse, error) {
 		return sdk.HTTPResponse{StatusCode: 400, Body: []byte(`{"error":{"code":"invalid_scenario_transition"}}`)}, nil
 	}
 	if p, ok := result.(*payment); ok && w.op == "create_checkout_session" && w.console != "" {
-		p.URL = w.console + "?" + url.Values{"development": {w.key}, "checkout": {p.ID}}.Encode()
+		p.URL = w.checkoutURL(p.ID, input.Get("success_url"))
 	}
 	w.observed = true
 	raw, err := json.Marshal(result)
 	return sdk.HTTPResponse{StatusCode: 200, Body: raw}, err
+}
+
+// Session IDs are deterministic inside a scenario. Scope the browser entry
+// to the real invocation, even when different apps share a loopback origin.
+func (w *wire) checkoutURL(id, success string) string {
+	q := url.Values{"development": {w.key}, "checkout": {id}, "flow": {w.source}}
+	// Do not rely on Referer, which can be absent or point at an older route.
+	// Only carry a local application path. The console validates it again.
+	u, err := url.Parse(success)
+	if err == nil && u.User == nil && (u.Scheme == "http" || u.Scheme == "https") &&
+		(u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1") &&
+		strings.HasPrefix(u.Path, "/") && !strings.HasPrefix(u.Path, "//") &&
+		!strings.ContainsAny(u.Path, "\\\r\n") && !strings.HasPrefix(u.Path, "/admin") {
+		q.Set("return_to", u.RequestURI())
+	}
+	return w.console + "?" + q.Encode()
 }
 
 func (s *state) stripeOperation(op string, path []string, f url.Values) (any, error) {
