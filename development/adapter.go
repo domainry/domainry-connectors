@@ -149,6 +149,25 @@ func (a *adapter) Call(ctx context.Context, r sdk.CallRequest) (sdk.CallResult, 
 		if st.Fault != "" {
 			return nil, sdk.PermanentError("development."+st.Fault, denied)
 		}
+		if projectOperation(a.pair, r.OperationKey) {
+			// An explicit sample set makes matching strict for that operation.
+			strict := false
+			for _, x := range st.Samples {
+				if x.Operation == r.OperationKey && x.Contract == r.ContractSHA256 {
+					strict = true
+					break
+				}
+			}
+			if strict {
+				result, err = st.lookup(r)
+			} else {
+				result, err = st.projectCall(defaults.projectFor(a.pair), r)
+			}
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(st)
+		}
 		if a.sampled[r.OperationKey] {
 			result, err = st.lookup(r)
 			if err != nil {

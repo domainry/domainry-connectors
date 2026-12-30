@@ -11,6 +11,7 @@ import (
 // Defaults are compiled into the offline binary per connection. They never
 // enter production configuration, the provider catalog or credential stores.
 type defaults struct {
+	Project        *projectData     `json:"project,omitempty"`
 	Prices         map[string]price `json:"prices,omitempty"`
 	PreviewTargets []string         `json:"preview_targets,omitempty"`
 }
@@ -28,7 +29,7 @@ func BindProject(build Constructor, console, raw string) Constructor {
 }
 
 func (d defaults) valid(pair string) bool {
-	if len(d.Prices) > 100 || len(d.PreviewTargets) > 32 {
+	if d.Project != nil && !UsesProjectData(pair) || !d.Project.valid() || len(d.Prices) > 100 || len(d.PreviewTargets) > 32 {
 		return false
 	}
 	for id, p := range d.Prices {

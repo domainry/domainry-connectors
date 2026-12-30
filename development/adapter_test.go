@@ -34,7 +34,11 @@ func (m *memory) RunScenario(ctx context.Context, run func([]byte) ([]byte, erro
 
 func (m *memory) call(t *testing.T, build dev.Constructor, op, payload string) (sdk.CallResult, error) {
 	t.Helper()
-	a, err := dev.Bind(build)(m)
+	return m.callWith(t, build, dev.Bind(build), op, payload)
+}
+func (m *memory) callWith(t *testing.T, build, offline dev.Constructor, op, payload string) (sdk.CallResult, error) {
+	t.Helper()
+	a, err := offline(m)
 	if err != nil {
 		t.Fatal(err)
 	}

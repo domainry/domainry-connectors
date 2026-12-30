@@ -106,6 +106,9 @@ func (a *adapter) ChangeGranted(ctx context.Context, key string, input []byte, g
 				return nil, err
 			}
 		case "receive":
+			if cmd.Inbound != nil && UsesProjectData(a.pair) {
+				a.defaults[key].projectFor(a.pair).seedInbound(s, cmd.Inbound)
+			}
 			if cmd.Inbound == nil || grants != nil && grants["event/"+a.fixtureType()] == "" || s.fixture(*cmd.Inbound) != nil {
 				return nil, denied
 			}
@@ -279,7 +282,7 @@ func (a *adapter) PreviewConnection(key string, raw []byte, grants map[string]st
 			continue
 		}
 		kind := "scenario"
-		if a.sampled[o.Key] {
+		if a.sampled[o.Key] && !projectOperation(a.pair, o.Key) {
 			kind = "sample"
 		}
 		count := 0
