@@ -24,9 +24,10 @@ import (
 // One supported event family per explicit fixture. Only the fields below
 // can be provided by the actor, never a signing envelope or endpoint.
 type inbound struct {
-	Reference string   `json:"reference"`
-	Text      string   `json:"text,omitempty"`
-	Answers   []fields `json:"answers,omitempty"`
+	newSubmission bool
+	Reference     string   `json:"reference"`
+	Text          string   `json:"text,omitempty"`
+	Answers       []fields `json:"answers,omitempty"`
 }
 
 var fixtureTypes = map[string]string{
@@ -64,9 +65,13 @@ func (s *state) fixture(seed inbound) error {
 		// external reference. The event envelope keeps its own generated ID.
 		// This lets Integration resolve the event back to the same business
 		// record instead of leaving it in resource_link_pending.
-		data := fields{"responseId": ref, "formId": ref, "fields": seed.Answers}
+		response := ref
+		if seed.newSubmission {
+			response = s.id("submission")
+		}
+		data := fields{"responseId": response, "formId": ref, "fields": seed.Answers}
 		if s.Pair == "website_form/tally" {
-			data["submissionId"] = ref
+			data["submissionId"] = response
 		}
 		body = fields{"eventId": id, "eventType": "FORM_RESPONSE", "createdAt": stamp, "data": data}
 	case "customer_feedback/typeform":

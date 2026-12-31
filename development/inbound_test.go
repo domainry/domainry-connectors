@@ -2,6 +2,7 @@ package development_test
 
 import (
 	dev "github.com/domainry/domainry-connectors/development"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -78,5 +79,33 @@ func TestTallyFixturesProjectBusinessData(t *testing.T) {
 				t.Fatalf("website form fixture lost submission identity: %s", state)
 			}
 		})
+	}
+}
+
+func TestTallyNewSubmissionsKeepFormAndHaveDistinctIDs(t *testing.T) {
+	for _, pair := range []string{"lead_source/tally", "website_form/tally"} {
+		b := business{t: t, pair: pair}
+		a, err := dev.BindProject(constructors[pair], "", academy)(&b.m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err = a.(changer).ChangeScenario(t.Context(), "demo", []byte(`{"action":"receive","inbound":{}}`)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		state := string(b.m.data)
+		ids := regexp.MustCompile(`"responseId":"([^"]+)"`).FindAllStringSubmatch(state, -1)
+		forms := regexp.MustCompile(`"formId":"([^"]+)"`).FindAllStringSubmatch(state, -1)
+		if len(ids) != 2 || len(forms) != 2 || ids[0][1] == ids[1][1] || forms[0][1] != forms[1][1] {
+			t.Fatal(pair, ids, forms)
+		}
+		if pair == "website_form/tally" {
+			for _, id := range ids {
+				if !strings.Contains(state, `"submissionId":"`+id[1]+`"`) {
+					t.Fatal("missing submission")
+				}
+			}
+		}
 	}
 }

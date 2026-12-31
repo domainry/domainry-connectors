@@ -131,6 +131,7 @@ func (p projectData) seedInbound(s *state, v *inbound) {
 		o := p.Objects[0]
 		if v.Reference == "" {
 			v.Reference = o.Key
+			v.newSubmission = s.Pair == "lead_source/tally" || s.Pair == "website_form/tally"
 		}
 		if len(v.Answers) == 0 {
 			keys := []string{}
