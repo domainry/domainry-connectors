@@ -28,6 +28,15 @@ func (s *state) resources() []fields {
 	add := func(id, object, status, currency string, amount int64, actions ...string) {
 		rows = append(rows, fields{"id": id, "object": object, "status": status, "currency": currency, "amount": amount, "actions": actions})
 	}
+	if s.Pair == calendly {
+		for _, k := range slices.Sorted(maps.Keys(s.Records["links"])) {
+			if textField(s.Records["links"][k], "booking") == "" {
+				add(k, "scheduling_link", "open", "", 0, "succeed")
+			} else {
+				add(k, "scheduling_link", "booked", "", 0)
+			}
+		}
+	}
 	if s.Payments != nil {
 		for _, k := range slices.Sorted(maps.Keys(s.Payments.Records)) {
 			p := s.Payments.Records[k]

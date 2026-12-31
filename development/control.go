@@ -149,6 +149,15 @@ func (a *adapter) ChangeGranted(ctx context.Context, key string, input []byte, g
 			}
 			s.book().Prices[cmd.ID] = value
 		case "succeed", "fail", "cancel", "expire", "authorize", "dispute":
+			if s.Pair == calendly {
+				if cmd.Action != "succeed" || grants != nil && grants["op/create_scheduling_link"] == "" {
+					return nil, denied
+				}
+				if err := s.confirmLink(cmd.ID, grants == nil || grants["event/invitee.created"] != ""); err != nil {
+					return nil, err
+				}
+				break
+			}
 			if s.Pair != stripe {
 				if err := s.move(cmd.ID, cmd.Action); err != nil {
 					return nil, err
@@ -294,11 +303,12 @@ func (a *adapter) PreviewConnection(key string, raw []byte, grants map[string]st
 				count++
 			}
 		}
-		path := DevelopmentPath(a.pair, o.Key)
+		capability := Describe(a.pair, o.Key)
+		path := capability.Path
 		if count > 0 && (kind == "sample" || path == "project") {
 			path = "replay"
 		}
-		operations = append(operations, map[string]any{"operation": o.Key, "mode": o.Mode, "contract_sha256": o.ContractSHA256, "kind": kind, "path": path, "examples": count})
+		operations = append(operations, map[string]any{"operation": o.Key, "mode": o.Mode, "contract_sha256": o.ContractSHA256, "kind": kind, "path": path, "resource": capability.Resource, "faults": capability.Faults, "examples": count})
 	}
 	return json.Marshal(map[string]any{"resources": st.resources(), "event_types": kinds, "inbound": inbound, "targeted": EventTarget(a.pair) != nil, "fault": st.Fault, "operations": operations, "provider": a.pair, "clock": st.Clock, "inbox": inbox, "events": summaries})
 }

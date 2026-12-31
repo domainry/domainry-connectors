@@ -32,6 +32,7 @@ func bookingOperation(pair, op string) bool {
 }
 
 type slot struct {
+	Service   string    `json:"service,omitempty"`
 	Meeting   string    `json:"meeting,omitempty"`
 	ID        string    `json:"id"`
 	Start     time.Time `json:"start"`
@@ -74,8 +75,16 @@ func (s *state) reserve(b slot) error {
 	s.Slots[b.ID] = b
 	return nil
 }
-func (s *state) booking(r sdk.CallRequest, in fields) (any, error) {
+func (s *state) booking(r sdk.CallRequest, in fields, p projectData) (any, error) {
 	op := r.OperationKey
+	svc := service{zone: "UTC", minutes: 30, active: true}
+	if len(p.Objects) > 0 && (s.Pair == calCom || s.Pair == calendly) {
+		var e error
+		svc, e = p.service(p.external)
+		if e != nil {
+			return nil, e
+		}
+	}
 	if strings.HasPrefix(op, "calendar_") {
 		return s.slotCalendar(r)
 	}
@@ -83,8 +92,14 @@ func (s *state) booking(r sdk.CallRequest, in fields) (any, error) {
 		if textField(in, "owner") == "" || in["owner_type"] != "EventType" {
 			return nil, denied
 		}
+		if !svc.active || svc.id != "" && textField(in, "owner") != eventTypePrefix+svc.id {
+			return nil, denied
+		}
+		if v, ok := in["max_event_count"]; ok && fmt.Sprint(v) != "1" && fmt.Sprint(v) != "0" {
+			return nil, denied
+		}
 		key := s.id("link")
-		s.collection("links")[key] = fields{"owner": in["owner"]}
+		s.collection("links")[key] = fields{"owner": in["owner"], "service": svc.id, "minutes": svc.minutes, "zone": svc.zone, "title": svc.title}
 		return fields{"resource": fields{"booking_url": "https://capture.invalid/schedule/" + key, "owner": in["owner"], "owner_type": "EventType"}}, nil
 	}
 	if op == "list_scheduled_events" {
@@ -96,6 +111,9 @@ func (s *state) booking(r sdk.CallRequest, in fields) (any, error) {
 		rows := []fields{}
 		for _, k := range slices.Sorted(maps.Keys(s.Slots)) {
 			b := s.Slots[k]
+			if svc.id != "" && b.Service != svc.id {
+				continue
+			}
 			if b.Cancelled && s.Pair == microsoftBooking {
 				continue
 			}
@@ -119,6 +137,9 @@ func (s *state) booking(r sdk.CallRequest, in fields) (any, error) {
 		id = textField(in, "event_uuid")
 	}
 	current, exists := s.Slots[id]
+	if exists && svc.id != "" && current.Service != svc.id {
+		return nil, denied
+	}
 	if op == "cancel_scheduled_event" {
 		if !exists || current.Cancelled {
 			return nil, denied
@@ -161,7 +182,20 @@ func (s *state) booking(r sdk.CallRequest, in fields) (any, error) {
 			}
 			minutes := minor(in, "lengthInMinutes")
 			if minutes == 0 {
-				minutes = 30
+				minutes = int64(svc.minutes)
+			}
+			if svc.id != "" {
+				if !svc.active || minutes != int64(svc.minutes) {
+					return nil, denied
+				}
+				if n := minor(in, "eventTypeId"); n != 0 {
+					if fmt.Sprint(n) != svc.id {
+						return nil, denied
+					}
+				} else if textField(in, "eventTypeSlug") != "service-"+svc.id {
+					return nil, denied
+				}
+				title = svc.title
 			}
 			if minutes > 1440 {
 				return nil, denied
@@ -180,7 +214,7 @@ func (s *state) booking(r sdk.CallRequest, in fields) (any, error) {
 			}
 		}
 	}
-	b := slot{ID: id, Start: a.UTC(), End: z.UTC(), Title: title}
+	b := slot{Service: svc.id, ID: id, Start: a.UTC(), End: z.UTC(), Title: title}
 	if err := s.reserve(b); err != nil {
 		return nil, err
 	}

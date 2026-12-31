@@ -139,13 +139,30 @@ func (p *provider) ValidateConfig(connection connector.Connection) error {
 	return nil
 }
 
+// Resolve only the credential owner's scope when no explicit resource was selected.
+func (p *provider) resolveScope(ctx context.Context, c connector.Connection, secrets map[string]string, user *string, org string) error {
+	if strings.TrimSpace(*user) != "" || strings.TrimSpace(org) != "" {
+		return nil
+	}
+	me, err := p.execute(ctx, c, secrets, http.MethodGet, "/users/me", nil, nil, false)
+	if err != nil {
+		return err
+	}
+	resource, _ := me.Output["resource"].(map[string]any)
+	*user = mapString(resource, "uri")
+	if *user == "" {
+		return permanent("scope_required", "connected user URI is missing")
+	}
+	return nil
+}
+
 func (p *provider) listEventTypes(ctx context.Context, request connector.TypedRequest[ListEventTypesInput]) (connector.TypedResult[Response], error) {
 	input := request.Input
-	if strings.TrimSpace(input.User) == "" && strings.TrimSpace(input.Organization) == "" {
-		return connector.TypedResult[Response]{}, permanent("scope_required", "user or organization URI is required")
-	}
 	query, err := pageQuery(input.Count, input.PageToken)
 	if err != nil {
+		return connector.TypedResult[Response]{}, err
+	}
+	if err := p.resolveScope(ctx, request.Connection, request.Secrets, &input.User, input.Organization); err != nil {
 		return connector.TypedResult[Response]{}, err
 	}
 	set(query, "user", input.User)
@@ -158,9 +175,6 @@ func (p *provider) listEventTypes(ctx context.Context, request connector.TypedRe
 
 func (p *provider) listScheduledEvents(ctx context.Context, request connector.TypedRequest[ListScheduledEventsInput]) (connector.TypedResult[Response], error) {
 	input := request.Input
-	if strings.TrimSpace(input.User) == "" && strings.TrimSpace(input.Organization) == "" {
-		return connector.TypedResult[Response]{}, permanent("scope_required", "user or organization URI is required")
-	}
 	query, err := pageQuery(input.Count, input.PageToken)
 	if err != nil {
 		return connector.TypedResult[Response]{}, err
@@ -170,6 +184,9 @@ func (p *provider) listScheduledEvents(ctx context.Context, request connector.Ty
 		return connector.TypedResult[Response]{}, permanent("status_invalid", "status must be active or canceled")
 	}
 	if err = validateTimeRange(input.MinStartTime, input.MaxStartTime); err != nil {
+		return connector.TypedResult[Response]{}, err
+	}
+	if err := p.resolveScope(ctx, request.Connection, request.Secrets, &input.User, input.Organization); err != nil {
 		return connector.TypedResult[Response]{}, err
 	}
 	set(query, "user", input.User)

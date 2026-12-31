@@ -96,7 +96,7 @@ func (s *state) records(r sdk.CallRequest) (any, error) {
 		return nil, err
 	}
 	if bookingOperation(s.Pair, r.OperationKey) {
-		return s.booking(r, in)
+		return s.booking(r, in, projectData{})
 	}
 	if lifecycle(s.Pair, r.OperationKey) {
 		return s.executeFlow(r)

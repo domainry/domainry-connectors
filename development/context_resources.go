@@ -1,7 +1,6 @@
 package development
 
 import (
-	"encoding/json"
 	"fmt"
 	sdk "github.com/domainry/domainry-connector-sdk"
 	"maps"
@@ -69,54 +68,16 @@ func (s *state) contextRead(p projectData, r sdk.CallRequest) (fields, error) {
 		return nil, e
 	}
 	op := r.OperationKey
-	label := p.label(0)
+
 	id := p.external
 	if id == "" {
 		id = strconv.FormatUint(uint64(s.Clock), 10)
 	}
 	switch op {
 	case "list_delivery_projects", "list_collections":
-		row := fields{"id": id, "name": label}
-		if q := textField(in, "query"); q != "" && !matches(label, q) {
-			return nil, denied
-		}
-		switch r.ProviderKey {
-		case "asana":
-			return fields{"data": []fields{{"gid": id, "name": label}}, "next_page": nil}, nil
-		case "jira":
-			row["key"] = "PRJ" + id
-			return fields{"values": []fields{row}, "isLast": true, "total": 1, "startAt": 0}, nil
-		case "linear":
-			return fields{"data": fields{"projects": fields{"nodes": []fields{row}, "pageInfo": fields{"hasNextPage": false}}}}, nil
-		case "monday":
-			return fields{"data": fields{"boards": []fields{row}}}, nil
-		case "netsuite":
-			return fields{"items": []fields{row}, "count": 1, "hasMore": false}, nil
-		case "odoo":
-			row["id"] = json.Number(id)
-			return fields{"data": []fields{row}}, nil
-		case "sap_business_one":
-			return fields{"value": []fields{{"AbsEntry": json.Number(id), "ProjectName": label}}}, nil
-		case "confluence":
-			row["key"] = "SPACE" + id
-			return fields{"results": []fields{row}}, nil
-		case "notion_docs":
-			return fields{"results": []fields{{"object": "page", "id": id, "properties": fields{"title": fields{"title": []fields{{"plain_text": label}}}}}}, "has_more": false}, nil
-		case "help_scout_docs":
-			return fields{"items": []fields{row}}, nil
-		case "zendesk_guide":
-			row["id"] = json.Number(id)
-			return fields{"sections": []fields{row}}, nil
-		case "readme":
-			return fields{"data": []fields{{"slug": "category-" + id, "title": label}}}, nil
-		case "intercom_articles":
-			return fields{"data": []fields{row}}, nil
-		}
+		return p.directory(r.ProviderKey, id, in)
 	case "list_event_types":
-		if s.Pair == calendly {
-			return fields{"collection": []fields{{"uri": "https://api.calendly.com/event_types/" + id, "name": label, "active": true, "duration": 30}}, "pagination": fields{"count": 1}}, nil
-		}
-		return fields{"status": "success", "data": []fields{{"id": json.Number(id), "title": label, "slug": "service-" + id, "lengthInMinutes": 30}}}, nil
+		return p.eventTypes(s.Pair, id, in)
 	case "fetch_meeting_content":
 		b, ok := s.Slots[textField(in, "calendar_event_id")]
 		start, e1 := time.Parse(time.RFC3339, textField(in, "start"))
@@ -129,11 +90,7 @@ func (s *state) contextRead(p projectData, r sdk.CallRequest) (fields, error) {
 		}
 		return fields{"status": "ready", "recording_status": "ready", "meeting_id": b.Meeting, "minute_title": b.Title, "duration_ms": fmt.Sprint(end.Sub(start).Milliseconds()), "transcript": b.Title, "transcript_format": "text"}, nil
 	case "list_templates":
-		rows := []fields{}
-		if status := textField(in, "status"); status == "" || status == "APPROVED" {
-			rows = append(rows, fields{"id": id, "name": p.Objects[0].Key + "_notice", "language": "en_US", "status": "APPROVED", "components": []fields{{"type": "BODY", "text": label + " {{1}}"}}})
-		}
-		return fields{"data": rows}, nil
+		return p.listTemplates(in, id)
 	case "list_accounts", "list_tax_codes", "cdc_sync":
 		return s.finance(p, op, in)
 	case "list_balance_transactions":
@@ -153,13 +110,19 @@ func (s *state) contextRead(p projectData, r sdk.CallRequest) (fields, error) {
 	default:
 		return s.syncResources(p, op, in, r.Connection)
 	}
-	return nil, denied
 }
 
 // Parent-bound records have separate namespaces even if native identifiers coincide.
 func (s *state) scopedRecords(p projectData, r sdk.CallRequest) (any, error) {
 	if s.Pair == "logistics/shopify_fulfillment" && p.OrderSource != "" {
 		return s.shipment(p, r)
+	}
+	if bookingOperation(s.Pair, r.OperationKey) {
+		in, err := readInput(r.Payload)
+		if err != nil {
+			return nil, err
+		}
+		return s.booking(r, in, p)
 	}
 	if p.external == "" || r.ConnectorKey != "delivery_operations" && r.ConnectorKey != "help_center" {
 		return s.records(r)

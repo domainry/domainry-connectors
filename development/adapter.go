@@ -177,9 +177,8 @@ func (a *adapter) Call(ctx context.Context, r sdk.CallRequest) (sdk.CallResult, 
 			if e != nil {
 				return nil, e
 			}
-			tpl := objectField(objectField(in, "provider_payload"), "template")
-			if tpl != nil && (textField(tpl, "name") != p.Objects[0].Key+"_notice" || textField(objectField(tpl, "language"), "code") != "en_US") {
-				return nil, denied
+			if e := p.validateMessage(in); e != nil {
+				return nil, e
 			}
 		}
 		if projectOperation(a.pair, r.OperationKey) || contextRead(a.pair, r.OperationKey) {
