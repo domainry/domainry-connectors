@@ -56,3 +56,27 @@ func TestWebsiteFormTallyFixtureCarriesSubmissionID(t *testing.T) {
 		t.Fatalf("fixture state does not link the response to the selected target: %s", b.m.data)
 	}
 }
+
+func TestTallyFixturesProjectBusinessData(t *testing.T) {
+	for _, pair := range []string{"lead_source/tally", "website_form/tally"} {
+		t.Run(pair, func(t *testing.T) {
+			b := business{t: t, pair: pair}
+			a, err := dev.BindProject(constructors[pair], "", academy)(&b.m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := a.(changer).ChangeScenario(t.Context(), "demo", []byte(`{"action":"receive","inbound":{"reference":"course-42"}}`)); err != nil {
+				t.Fatal(err)
+			}
+			state := string(b.m.data)
+			for _, want := range []string{`"responseId":"course-42"`, `"formId":"course-42"`, `"value":"Robotics 1"`} {
+				if !strings.Contains(state, want) {
+					t.Fatalf("project data was not propagated to %s fixture, missing %s: %s", pair, want, state)
+				}
+			}
+			if pair == "website_form/tally" && !strings.Contains(state, `"submissionId":"course-42"`) {
+				t.Fatalf("website form fixture lost submission identity: %s", state)
+			}
+		})
+	}
+}
