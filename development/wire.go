@@ -52,6 +52,16 @@ func supports(pair, op string) bool {
 
 func settings(pair string) (map[string]any, map[string]string) {
 	switch pair {
+	case calCom, calendly:
+		return fields{"base_url": loopback}, map[string]string{"access_token": "offline"}
+	case "accounting/quickbooks":
+		return fields{"base_url": loopback, "company_id": "local"}, map[string]string{"access_token": "offline"}
+	case "logistics/dhl":
+		return fields{"base_url": origin}, map[string]string{"api_key": "offline", "api_secret": "offline"}
+	case "logistics/ups", "logistics/fedex":
+		return fields{"base_url": origin}, map[string]string{"access_token": "offline"}
+	case "logistics/shopify_fulfillment":
+		return fields{"shop_domain": "127.0.0.1"}, map[string]string{"access_token": "offline"}
 	case wechat:
 		return map[string]any{"base_url": origin, "app_id": "local", "merchant_id": "local", "merchant_serial_no": "local", "notify_url": origin + "/notify", "currency": "CNY"}, nil
 	case graph:
@@ -77,6 +87,7 @@ func settings(pair string) (map[string]any, map[string]string) {
 }
 
 type message struct {
+	Digest      string         `json:"digest,omitempty"`
 	Detail      *messageDetail `json:"detail,omitempty"`
 	Source      string         `json:"source,omitempty"`
 	Sequence    int64          `json:"sequence"`
@@ -126,6 +137,9 @@ func decode(data []byte, pair string) (*state, error) {
 
 // No client, endpoint resolver, AWS credential chain or underlying transport.
 type wire struct {
+	digest          string
+	journalKey      string
+	scope           sdk.Connection
 	duplicate       *message
 	conflict        bool
 	project         projectData
@@ -154,7 +168,7 @@ func (w *wire) captureSequence() int64 {
 func (w *wire) record(dest, text string, n int) {
 	if old := w.duplicate; old != nil {
 		w.observed = true
-		w.conflict = old.Destination != dest || old.Text != text || old.Bytes != n
+		w.conflict = old.Digest != w.digest || old.Destination != dest
 		return
 	}
 	s := w.state
@@ -165,7 +179,7 @@ func (w *wire) record(dest, text string, n int) {
 	if len(text) > 2048 || !utf8.ValidString(text) {
 		text = ""
 	}
-	s.Inbox = append(s.Inbox, message{Source: w.source, Sequence: s.Sequence, Operation: w.op, Destination: dest, Text: text, Bytes: n, Created: time.Now().UTC().UnixMilli()})
+	s.Inbox = append(s.Inbox, message{Digest: w.digest, Source: w.source, Sequence: s.Sequence, Operation: w.op, Destination: dest, Text: text, Bytes: n, Created: time.Now().UTC().UnixMilli()})
 	if len(s.Inbox) > 100 {
 		s.Inbox = s.Inbox[len(s.Inbox)-100:]
 	}
@@ -198,6 +212,9 @@ func (w *wire) RoundTripHTTP(ctx context.Context, r sdk.HTTPRequest) (sdk.HTTPRe
 	if w.notificationKey != nil && r.Method == "GET" && r.URL == localJWKS {
 		return w.notificationKey.document()
 	}
+	if w.state != nil && syncOperation(w.state.Pair, w.op) {
+		return w.syncRequest(r)
+	}
 	if w.state != nil && w.state.Pair == graph {
 		return w.graphRequest(r)
 	}
@@ -207,7 +224,14 @@ func (w *wire) RoundTripHTTP(ctx context.Context, r sdk.HTTPRequest) (sdk.HTTPRe
 	if w.state == nil || w.observed {
 		return sdk.HTTPResponse{}, denied
 	}
+	if logisticsRead(w.state.Pair, w.op) {
+		return w.logisticsRequest(r)
+	}
 	switch w.state.Pair {
+	case calCom, calendly:
+		return w.eventTypesRequest(r)
+	case "accounting/quickbooks":
+		return w.bookRequest(r)
 	case wechat:
 		return w.jsapi(r)
 	case knowledge:

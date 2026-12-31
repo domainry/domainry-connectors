@@ -50,9 +50,13 @@ func (b slot) native(provider string) fields {
 		if b.Cancelled {
 			status = "cancelled"
 		}
-		return fields{"uid": b.ID, "start": a, "end": z, "status": status}
+		return fields{"uid": b.ID, "start": a, "end": z, "status": status, "title": b.Title}
 	case microsoftBooking:
-		return fields{"id": b.ID, "start": fields{"dateTime": a, "timeZone": "UTC"}, "end": fields{"dateTime": z, "timeZone": "UTC"}, "serviceName": b.Title}
+		item := fields{"id": b.ID, "start": fields{"dateTime": a, "timeZone": "UTC"}, "end": fields{"dateTime": z, "timeZone": "UTC"}, "serviceName": b.Title}
+		if b.Service != "" {
+			item["serviceId"] = b.Service
+		}
+		return item
 	default:
 		status := "active"
 		if b.Cancelled {
@@ -215,6 +219,12 @@ func (s *state) booking(r sdk.CallRequest, in fields, p projectData) (any, error
 			}
 		}
 	}
+	if s.Pair == microsoftBooking {
+		svc.id = current.Service
+		if !exists {
+			svc.id = textField(in, "serviceId")
+		}
+	}
 	b := slot{Service: svc.id, ID: id, Start: a.UTC(), End: z.UTC(), Title: title}
 	if err := s.reserve(b); err != nil {
 		return nil, err
@@ -308,4 +318,42 @@ func (s *state) slotCalendar(r sdk.CallRequest) (any, error) {
 		return cal.ResolveAvailability(q, []cal.CalendarBusy{busy})
 	}
 	return nil, denied
+}
+
+// Existing appointments are authoritative. New inbound appointments reserve the
+// first free 30 minute morning slot in the same transaction as their event.
+func (s *state) incomingAppointment(ref, title string) (slot, error) {
+	if previous, ok := s.Slots[ref]; ok {
+		if previous.Cancelled {
+			return slot{}, denied
+		}
+		return previous, nil
+	}
+	if s.Pair == googleCalendar && s.calendar("primary")[ref] != nil {
+		return slot{}, nil
+	}
+	now := time.Unix(s.Clock, 0).UTC()
+	for day := 1; day <= 366; day++ {
+		a := time.Date(now.Year(), now.Month(), now.Day()+day, 9, 0, 0, 0, time.UTC)
+		b := slot{ID: ref, Title: title, Start: a, End: a.Add(30 * time.Minute)}
+		if s.Pair != googleCalendar {
+			if s.reserve(b) == nil {
+				return b, nil
+			}
+			continue
+		}
+		moment := func(t time.Time) fields { return fields{"dateTime": t.Format(time.RFC3339), "timeZone": "UTC"} }
+		result, err := s.saveCalendarEvent(s.calendar("primary"), ref, entry{"summary": title, "start": moment(b.Start), "end": moment(b.End)})
+		if err != nil {
+			return slot{}, err
+		}
+		if result.StatusCode == 409 {
+			continue
+		}
+		if result.StatusCode != 200 {
+			return slot{}, denied
+		}
+		return b, nil
+	}
+	return slot{}, denied
 }

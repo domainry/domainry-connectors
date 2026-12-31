@@ -279,7 +279,9 @@ func (a *provider) callOperation(ctx context.Context, req connector.CallRequest)
 		path = "/v1/disputes/" + url.PathEscape(dispute)
 	case "list_balance_transactions":
 		method = http.MethodGet
-		copyQuery(values, input, "type", "payout", "source", "starting_after", "ending_before", "limit")
+		if err := balanceQuery(values, input); err != nil {
+			return connector.CallResult{}, err
+		}
 		path = "/v1/balance_transactions"
 	case "list_refunds":
 		method = http.MethodGet

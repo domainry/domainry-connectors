@@ -171,3 +171,15 @@ func TestChargeBalanceSourceAndPartialRefund(t *testing.T) {
 	}
 	b.run("list_balance_transactions", `{"starting_after":"missing"}`, false)
 }
+
+func TestBalanceReadNeverSilentlyDropsFilter(t *testing.T) {
+	b := business{t: t, pair: "payment/stripe"}
+	const op = "list_balance_transactions"
+	empty := b.run(op, "{}", true)
+	for _, raw := range []string{`{"source":null}`, `{"source":" "}`, `{"source":123}`, `{"charge":"ch_wrong_key"}`, `{"starting_after":"a","ending_before":"b"}`, `{"limit":0}`, `{"limit":1.25}`, `{"limit":101}`, `{"payout":"po_not_supported"}`} {
+		b.run(op, raw, false)
+	}
+	if got := b.run(op, `{"limit":100}`, true); got != empty {
+		t.Fatal(got)
+	}
+}

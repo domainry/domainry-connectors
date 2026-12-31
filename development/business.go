@@ -24,6 +24,26 @@ func (w *wire) document(r sdk.HTTPRequest) (sdk.HTTPResponse, error) {
 	docs := w.state.collection("documents")
 	id := u.Query().Get("doc_id")
 	w.observed = true
+	if w.op == "analysis_table_catalog" || w.op == "analysis_table_read" {
+		if r.Method != "POST" || u.Path != "/v1/kb/analysis/tables/"+strings.TrimPrefix(w.op, "analysis_table_") {
+			return sdk.HTTPResponse{}, denied
+		}
+		in, e := readInput(r.Body)
+		if e != nil {
+			return sdk.HTTPResponse{}, e
+		}
+		if w.op == "analysis_table_catalog" {
+			docs, _ := in["document_ids"].([]any)
+			if len(docs) != 1 || docs[0] != w.project.external {
+				return sdk.HTTPResponse{}, denied
+			}
+		}
+		out, e := w.state.knowledgeRead(w.project, w.op, in)
+		if e != nil {
+			return reply(400, fields{})
+		}
+		return reply(200, fields{"err_code": 0, "data": out})
+	}
 	if w.op == "search" || w.op == "fetch" {
 		if u.Path != "/v1/kb/"+w.op || r.Method != "POST" {
 			return sdk.HTTPResponse{}, denied

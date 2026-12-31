@@ -48,7 +48,7 @@ func TestKnowledgeAuthorizedIndex(t *testing.T) {
 				r.ContentType = "application/octet-stream"
 				r.Payload = []byte(fmt.Sprintf(`{"doc_id":"doc-1","filename":"field.txt","bytes":%d,"sha256":%q}`, r.ContentLength, r.ContentSHA256))
 			}
-			out, err := a.Call(ctx, r)
+			out, err := m.checkedRead(t, ctx, a, r)
 			if (err == nil) != success {
 				t.Fatal(op, err, string(out.Payload))
 			}

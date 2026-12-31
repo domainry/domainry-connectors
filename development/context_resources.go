@@ -40,6 +40,19 @@ func UsesBusinessContext(pair string) bool {
 	return ok || UsesProjectData(pair)
 }
 func contextRead(pair, op string) bool { return slices.Contains(contextual[pair], op) }
+
+// These operations must run the regular adapter even in a development
+// scenario. Only its transport is replaced.
+func nativeContextRead(pair, op string) bool {
+	if !contextRead(pair, op) {
+		return false
+	}
+	switch pair {
+	case knowledge, workspace, graph, stripe, calCom, calendly, "accounting/quickbooks":
+		return true
+	}
+	return logisticsRead(pair, op)
+}
 func DevelopmentPath(pair, op string) string {
 	if op == "test_connection" {
 		return "probe"
@@ -78,8 +91,6 @@ func (s *state) contextRead(p projectData, r sdk.CallRequest) (fields, error) {
 	switch op {
 	case "list_delivery_projects", "list_collections":
 		return p.directory(r.ProviderKey, id, in)
-	case "list_event_types":
-		return p.eventTypes(s.Pair, id, in)
 	case "fetch_meeting_content":
 		event, number := textField(in, "calendar_event_id"), textField(in, "meeting_no")
 		start, e1 := time.Parse(time.RFC3339, textField(in, "start"))
@@ -118,14 +129,6 @@ func (s *state) contextRead(p projectData, r sdk.CallRequest) (fields, error) {
 		}, nil
 	case "list_templates":
 		return p.listTemplates(in, id)
-	case "list_accounts", "list_tax_codes", "cdc_sync":
-		return s.finance(p, op, in)
-	case "list_balance_transactions":
-		return s.balance(in)
-	case "quote_rates":
-		return rate(r.ProviderKey, objectField(in, "input"))
-	case "list_fulfillment_orders":
-		return s.fulfillmentOrder(p, in)
 	case "list_reviews":
 		if p.external != "" {
 			reviews := s.collection("reviews@" + p.external)
@@ -140,10 +143,8 @@ func (s *state) contextRead(p projectData, r sdk.CallRequest) (fields, error) {
 			s.collection("reviews")[id] = fields{"reviewId": id, "comments": []any{fields{"userComment": fields{"text": p.label(0), "starRating": 4, "lastModified": fields{"seconds": fmt.Sprint(s.Clock)}}}}}
 		}
 		return s.collection("reviews").review(op, in, s.Clock)
-	case "analysis_table_catalog", "analysis_table_read":
-		return s.knowledgeRead(p, op, in)
 	default:
-		return s.syncResources(p, op, in, r.Connection)
+		return nil, denied
 	}
 }
 
@@ -202,7 +203,7 @@ func (s *state) scopedRecords(p projectData, r sdk.CallRequest) (any, error) {
 	}()
 	return s.records(r)
 }
-func (s *state) finance(p projectData, op string, in fields) (fields, error) {
+func (s *state) finance(op string, in fields) (fields, error) {
 	if op != "cdc_sync" {
 		kind := "Account"
 		if op == "list_tax_codes" {
@@ -216,7 +217,7 @@ func (s *state) finance(p projectData, op string, in fields) (fields, error) {
 	}
 	changes := []fields{}
 	for _, kind := range strings.Split(textField(in, "entities"), ",") {
-		if !slices.Contains([]string{"Customer", "Invoice", "Payment"}, kind) {
+		if !slices.Contains([]string{"Customer", "Invoice", "Payment", "JournalEntry"}, kind) {
 			return nil, denied
 		}
 		rows := []fields{}

@@ -48,6 +48,15 @@ func (s *state) fixture(seed inbound) error {
 	if ref == "" || len(ref) > 128 || len(seed.Text) > 4096 || kind == "" {
 		return denied
 	}
+	var appointment slot
+	switch s.Pair {
+	case calCom, calendly, feishuCalendar, googleCalendar:
+		var err error
+		appointment, err = s.incomingAppointment(ref, seed.Text)
+		if err != nil {
+			return err
+		}
+	}
 	id := s.id("evt")
 	stamp := time.Unix(s.Clock, 0).UTC().Format(time.RFC3339)
 	var body fields
@@ -56,7 +65,7 @@ func (s *state) fixture(seed inbound) error {
 		if err := s.inboundMail(id, seed.Text); err != nil {
 			return err
 		}
-		data, _ := json.Marshal(fields{"emailAddress": "owner@example.invalid", "historyId": len(s.Mailbox) + 1})
+		data, _ := json.Marshal(fields{"emailAddress": "owner@example.invalid", "historyId": json.Number(s.gmailHistory(len(s.Mailbox)))})
 		body = fields{"subscription": localSubscription, "message": fields{"messageId": id, "publishTime": stamp, "data": base64.StdEncoding.EncodeToString(data)}}
 	case "collaboration/teams", "collaboration/microsoft_365":
 		body = fields{"changeType": "created", "id": id, "resource": ref, "subscriptionId": "local"}
@@ -100,18 +109,35 @@ func (s *state) fixture(seed inbound) error {
 		body = fields{"id": ref, "created_at": stamp, "name": seed.Text}
 	case "delivery_operations/linear":
 		if row := s.collection("tasks")[ref]; row == nil {
-			s.collection("tasks")[ref] = fields{"id": ref, "title": seed.Text}
+			s.collection("tasks")[ref] = fields{"id": ref, "identifier": "DEV-" + ref, "title": seed.Text}
 		} else {
 			seed.Text = textField(row, "title")
 		}
 		body = fields{"action": "create", "type": "Issue", "data": fields{"id": ref, "title": seed.Text}}
 	case "support/zendesk":
-		if row := s.collection("tickets")[ref]; row == nil {
-			s.collection("tickets")[ref] = fields{"id": ref, "subject": seed.Text}
-		} else {
-			seed.Text = textField(row, "subject")
+		// Unlinked browser events carry a client-generated correlation key.
+		// Allocate a numeric Zendesk ticket once without exposing that key.
+		tickets := s.collection("tickets")
+		n, err := strconv.ParseInt(ref, 10, 64)
+		if err != nil || n <= 0 || n > 9007199254740991 || strconv.FormatInt(n, 10) != ref {
+			links := s.collection("ticket_refs")
+			key := fingerprint(ref)
+			ref = textField(links[key], "id")
+			if ref == "" {
+				ref = s.newRecordNumber(tickets)
+				links[key] = fields{"id": ref}
+			}
+			n, err = strconv.ParseInt(ref, 10, 64)
+			if err != nil {
+				return denied
+			}
 		}
-		body = fields{"id": id, "type": kind, "detail": fields{"id": ref, "subject": seed.Text}}
+		ticket := tickets[ref]
+		if ticket == nil {
+			ticket = fields{"id": n, "subject": seed.Text, "status": "new"}
+			tickets[ref] = ticket
+		}
+		body = fields{"id": id, "type": kind, "detail": fields{"id": ticket["id"], "subject": ticket["subject"], "status": ticket["status"]}}
 	case "accounting/quickbooks":
 		body = fields{"eventNotifications": []fields{{"realmId": "local", "dataChangeEvent": fields{"entities": []fields{{"name": "Invoice", "operation": "Create", "id": ref, "lastUpdated": stamp}}}}}}
 	case "kyc_risk/persona", "esign/docusign":
@@ -125,9 +151,12 @@ func (s *state) fixture(seed inbound) error {
 	case "event_webinar/zoom_webinar":
 		body = fields{"event": kind, "payload": fields{"object": fields{"id": ref, "topic": seed.Text}}}
 	case calCom:
-		body = fields{"triggerEvent": "BOOKING_CREATED", "createdAt": stamp, "payload": fields{"uid": ref, "title": seed.Text}}
+		payload := appointment.native(calCom)
+		payload["title"] = appointment.Title
+		body = fields{"triggerEvent": "BOOKING_CREATED", "createdAt": stamp, "payload": payload}
 	case calendly:
-		body = fields{"event": kind, "payload": fields{"uri": origin + "/invitees/" + url.PathEscape(ref)}}
+		event := appointment.native(calendly)
+		body = fields{"event": kind, "created_at": stamp, "payload": fields{"uri": fmt.Sprint(event["uri"]) + "/invitees/" + url.PathEscape(ref), "event": event["uri"], "scheduled_event": event}}
 	case googleCalendar:
 		body = fields{"resource": ref}
 	default:

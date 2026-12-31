@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func verifyEvent(t *testing.T, b *business, kind string) {
+func verifyEvent(t *testing.T, b *business, kind string) sdk.VerifiedWebhook {
 	t.Helper()
 	a, err := dev.Bind(constructors[b.pair])(&b.m)
 	if err != nil {
@@ -44,6 +44,7 @@ func verifyEvent(t *testing.T, b *business, kind string) {
 	if _, err := v.VerifyWebhook(t.Context(), r); err == nil {
 		t.Fatal("invalid payload accepted")
 	}
+	return out
 }
 func TestWalletEvents(t *testing.T) {
 	for _, pair := range []string{"payment/wechat_pay", "payment/alipay"} {

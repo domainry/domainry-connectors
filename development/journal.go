@@ -118,7 +118,7 @@ func (s *state) knowledgeRead(p projectData, op string, in fields) (fields, erro
 	o := p.Objects[0]
 	id := p.external
 	if id == "" {
-		id = o.Key
+		return nil, denied
 	}
 	row := p.row(o, 0)
 	delete(row, "id")
@@ -135,7 +135,7 @@ func (s *state) knowledgeRead(p projectData, op string, in fields) (fields, erro
 		cols = append(cols, fields{"key": k, "name": k, "type": typ, "unit": ""})
 	}
 	meta := fields{"dataset_key": o.Key, "doc_id": id, "table_ref": o.Key, "name": p.label(0), "sheet": o.Name, "definition_version": digestValue(cols), "data_version": digestValue(row), "generation": fingerprint(id + digestValue(row)), "doc_version": 1, "row_count": 1, "complete": true, "columns": cols}
-	out := fields{"provider": "http_api", "kb_id": "local"}
+	out := fields{}
 	switch op {
 	case "analysis_table_catalog":
 		out["tables"] = []fields{meta}
@@ -146,9 +146,9 @@ func (s *state) knowledgeRead(p projectData, op string, in fields) (fields, erro
 			}
 		}
 		names, _ := in["fields"].([]any)
-		limit := minor(in, "limit")
+		limit, parseErr := strconv.Atoi(fmt.Sprint(in["limit"]))
 		offset, err := strconv.Atoi(fmt.Sprint(in["offset"]))
-		if len(names) == 0 || limit == 0 || limit > 1000 || err != nil || offset < 0 {
+		if len(names) == 0 || parseErr != nil || limit < 0 || limit > 500 || err != nil || offset < 0 {
 			return nil, denied
 		}
 		seen := map[string]bool{}
@@ -162,7 +162,7 @@ func (s *state) knowledgeRead(p projectData, op string, in fields) (fields, erro
 			values = append(values, fmt.Sprint(row[k]))
 		}
 		rows := [][]string{}
-		if offset == 0 {
+		if offset == 0 && limit > 0 {
 			rows = append(rows, values)
 		}
 		maps.Copy(out, meta)
@@ -188,7 +188,7 @@ func (s *state) syncResources(p projectData, op string, in fields, c sdk.Connect
 	if calendar == "" {
 		calendar = "primary"
 	}
-	scope := digestValue([]string{c.TenantID, c.Key, s.Pair, op, p.external, calendar, textField(in, "query"), textField(in, "label_id")})
+	scope := digestValue([]string{c.TenantID, c.Key, s.Namespace, s.Pair, op, p.external, calendar, textField(in, "query"), textField(in, "label_id")})
 	if s.Pair == workspace {
 		key = "items"
 		token = "page_token"
@@ -261,11 +261,13 @@ func (s *state) syncResources(p projectData, op string, in fields, c sdk.Connect
 		start := 0
 		if op == "sync_email_history" {
 			key = "history"
-			n, e := strconv.Atoi(textField(in, "start_history_id"))
-			if e != nil || n < 1 || n > len(s.Mailbox)+1 {
+			raw := textField(in, "start_history_id")
+			n, e := strconv.ParseUint(raw, 10, 64)
+			base := s.gmailBaseRevision()
+			if e != nil || n < base || n-base > uint64(len(s.Mailbox)) || strconv.FormatUint(n, 10) != raw {
 				return nil, denied
 			}
-			start = n - 1
+			start = int(n - base)
 		}
 		for i, l := range s.Mailbox {
 			if i < start {
@@ -281,7 +283,7 @@ func (s *state) syncResources(p projectData, op string, in fields, c sdk.Connect
 					continue
 				}
 				msg := fields{"id": m.ID, "threadId": m.ThreadID, "labelIds": []string{label}}
-				rows = append(rows, fields{"id": strconv.Itoa(i + 2), "messagesAdded": []fields{{"message": msg}}, "messages": []fields{msg}})
+				rows = append(rows, fields{"id": s.gmailHistory(i + 1), "messagesAdded": []fields{{"message": msg}}, "messages": []fields{msg}})
 			} else {
 				rows = append(rows, fields{"id": m.ID, "subject": m.Subject, "conversationId": m.ThreadID, "sentDateTime": m.SentAt})
 			}
@@ -376,14 +378,14 @@ func (s *state) syncResources(p projectData, op string, in fields, c sdk.Connect
 	if end < len(rows) {
 		t := prefix + strconv.Itoa(end)
 		if s.Pair == graph {
-			t = "https://graph.microsoft.com/v1.0/me/" + map[string]string{"sync_calendar": "events", "sync_outlook_mail": "messages", "sync_contacts": "contacts", "sync_onedrive_file_refs": "drive/root/children"}[op] + "?$skiptoken=" + t
+			t = "https://graph.microsoft.com/v1.0/me/" + graphResources[op] + "?$skiptoken=" + t
 		}
 		out[next] = t
 	} else if watermark != "" {
 		out["nextSyncToken"] = watermark
 	}
 	if key == "history" {
-		out["historyId"] = strconv.Itoa(len(s.Mailbox) + 1)
+		out["historyId"] = s.gmailHistory(len(s.Mailbox))
 	}
 	return out, nil
 }

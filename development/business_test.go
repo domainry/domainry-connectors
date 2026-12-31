@@ -150,3 +150,129 @@ func TestBookSettlementAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBookJournalCDC(t *testing.T) {
+	b := business{t: t, pair: "accounting/quickbooks"}
+	if out := b.run("list_tax_codes", "{}", true); !strings.Contains(out, `"Id":"2"`) {
+		t.Fatal(out)
+	}
+	const entry = `{"batch_key":"b","entry_key":"sale","transaction_date":"2026-01-01","currency":"JPY","lines":[{"side":"debit","account_id":"101","tax_code":"2","amount":250},{"side":"credit","account_id":"102","tax_code":"2","amount":250}]}`
+	const op = "create_journal_entry"
+	build := constructors[b.pair]
+	send := func(ref, body string) string {
+		t.Helper()
+		out, err := b.m.callWithRef(t, build, dev.Bind(build), op, body, ref)
+		if err != nil || !strings.HasPrefix(out.ResponseRef, "quickbooks:journal_entry:") {
+			t.Fatal(out.ResponseRef, err)
+		}
+		return strings.TrimPrefix(out.ResponseRef, "quickbooks:journal_entry:")
+	}
+	type line struct {
+		Amount                 int64
+		JournalEntryLineDetail struct {
+			PostingType string
+			AccountRef  struct {
+				Value string `json:"value"`
+			}
+		}
+	}
+	type row struct {
+		Id, SyncToken, TxnDate string
+		Line                   []line
+	}
+	delta := func(b *business, since string) ([]row, string) {
+		t.Helper()
+		query := fmt.Sprintf(`{"entities":"JournalEntry","changed_since":%q}`, since)
+		out := b.run("cdc_sync", query, true)
+		var v struct {
+			Time        string
+			CDCResponse []struct {
+				QueryResponse []struct {
+					JournalEntry []row
+					MaxResults   int
+				}
+			}
+		}
+		if out != b.run("cdc_sync", query, true) || json.Unmarshal([]byte(out), &v) != nil || len(v.CDCResponse) != 1 || len(v.CDCResponse[0].QueryResponse) != 1 {
+			t.Fatal(out)
+		}
+		q := v.CDCResponse[0].QueryResponse[0]
+		if q.MaxResults != len(q.JournalEntry) {
+			t.Fatal(out)
+		}
+		return q.JournalEntry, v.Time
+	}
+	const start = "2026-01-01T00:00:00Z"
+	if rows, _ := delta(&b, start); len(rows) != 0 {
+		t.Fatal(rows)
+	}
+	b.run(op, strings.Replace(entry, `"tax_code":"2"`, `"tax_code":"3"`, 1), false)
+	sale := send("request", entry)
+	rows, mark := delta(&b, start)
+	if len(rows) != 1 || rows[0].Id != sale || rows[0].SyncToken != "0" || rows[0].TxnDate != "2026-01-01" {
+		t.Fatal(rows)
+	}
+	if send("request", entry) != sale {
+		t.Fatal("changed receipt")
+	}
+	b.run(op, strings.ReplaceAll(entry, "250", "350"), false)
+	if rows, now := delta(&b, mark); len(rows) != 0 || now != mark {
+		t.Fatal(rows, now)
+	}
+	reversed := send("reverse", strings.NewReplacer("sale", "reverse", "101", "102", "102", "101").Replace(entry))
+	if rows, _ := delta(&b, mark); len(rows) != 1 || rows[0].Id != reversed || sale == reversed {
+		t.Fatal(rows)
+	}
+	rows, _ = delta(&b, start)
+	if len(rows) != 2 {
+		t.Fatal(rows)
+	}
+	balances := map[string]int64{}
+	for _, x := range rows {
+		if len(x.Line) != 2 {
+			t.Fatal(x)
+		}
+		for _, l := range x.Line {
+			d := l.JournalEntryLineDetail
+			if l.Amount != 250 {
+				t.Fatal(l)
+			}
+			switch d.PostingType {
+			case "Debit":
+				balances[d.AccountRef.Value] += l.Amount
+			case "Credit":
+				balances[d.AccountRef.Value] -= l.Amount
+			default:
+				t.Fatal(l)
+			}
+		}
+		if x.Id == sale && x.Line[0].JournalEntryLineDetail.AccountRef.Value != "101" {
+			t.Fatal(x)
+		}
+	}
+	if len(balances) != 2 || balances["101"] != 0 || balances["102"] != 0 {
+		t.Fatal(balances)
+	}
+	other := business{t: t, pair: b.pair}
+	if rows, _ := delta(&other, start); len(rows) != 0 {
+		t.Fatal("crossed books")
+	}
+}
+
+func TestCaptureOnlyBooks(t *testing.T) {
+	const entry = `{"batch_key":"b","entry_key":"e","currency":"JPY","transaction_date":"2026-01-01","lines":[{"side":"debit","amount":1000,"account_id":"1","tax_code":"2"},{"side":"credit","amount":1000,"account_id":"2","tax_code":"2"}]}`
+	for _, pair := range []string{"accounting/freee", "accounting/money_forward"} {
+		b := business{t: t, pair: pair}
+		const op = "create_journal_entry"
+		for _, bad := range []string{strings.Replace(entry, `"account_id":"1"`, `"account_id":"101"`, 1), strings.Replace(entry, `"tax_code":"2"`, `"tax_code":"9"`, 1), strings.Replace(entry, "1000", "1001", 1)} {
+			b.run(op, bad, false)
+		}
+		if pair == "accounting/freee" {
+			b.run(op, strings.Replace(entry, `"side":"debit"`, `"side":"debit","department_id":"bad"`, 1), false)
+		}
+		b.run(op, entry, true)
+		if strings.Contains(string(b.m.data), "JournalEntry") {
+			t.Fatal("capture created ledger")
+		}
+	}
+}

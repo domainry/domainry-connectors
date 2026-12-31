@@ -3,6 +3,9 @@ package development
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
+
+	sdk "github.com/domainry/domainry-connector-sdk"
 	"strconv"
 	"strings"
 	"time"
@@ -116,4 +119,53 @@ func (s *state) confirmLink(key string, notify bool) error {
 		return s.appendEvent(s.id("evt"), "invitee.created", fields{"event": "invitee.created", "created_at": stampAt(s.Clock), "payload": fields{"uri": fmt.Sprint(event["uri"]) + "/invitees/" + key, "event": event["uri"], "scheduled_event": event}})
 	}
 	return denied
+}
+
+func (w *wire) eventTypesRequest(r sdk.HTTPRequest) (sdk.HTTPResponse, error) {
+	u, e := url.Parse(r.URL)
+	if e != nil || r.Method != "GET" || u.Scheme+"://"+u.Host != loopback || w.op != "list_event_types" {
+		return sdk.HTTPResponse{}, denied
+	}
+	in := fields{}
+	for key, values := range u.Query() {
+		if len(values) != 1 {
+			return sdk.HTTPResponse{}, denied
+		}
+		in[key] = values[0]
+	}
+	if w.state.Pair == calendly {
+		owner := "https://api.calendly.com/users/" + w.state.Namespace
+		if u.Path == "/users/me" {
+			return reply(200, fields{"resource": fields{"uri": owner}})
+		}
+		if u.Path != "/event_types" {
+			return sdk.HTTPResponse{}, denied
+		}
+		if in["user"] != owner || in["organization"] != nil {
+			return reply(403, fields{})
+		}
+		if in["active"] != nil {
+			in["active"], e = strconv.ParseBool(textField(in, "active"))
+			if e != nil {
+				return reply(400, fields{})
+			}
+		}
+	} else {
+		if u.Path != "/v2/event-types" {
+			return sdk.HTTPResponse{}, denied
+		}
+		if in["orgId"] != nil || in["orgSlug"] != nil || in["usernames"] != nil || in["username"] != nil && in["username"] != w.state.Namespace {
+			return reply(403, fields{})
+		}
+	}
+	id := w.project.external
+	if id == "" {
+		id = strconv.FormatInt(w.state.Clock, 10)
+	}
+	out, e := w.project.eventTypes(w.state.Pair, id, in)
+	if e != nil {
+		return reply(400, fields{})
+	}
+	w.observed = true
+	return reply(200, out)
 }

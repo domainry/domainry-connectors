@@ -146,6 +146,9 @@ func (w *wire) googleRequest(r sdk.HTTPRequest) (sdk.HTTPResponse, error) {
 	default:
 		return sdk.HTTPResponse{}, denied
 	}
+	return s.saveCalendarEvent(events, id, body)
+}
+func (s *state) saveCalendarEvent(events map[string]entry, id string, body entry) (sdk.HTTPResponse, error) {
 	start, end, err := eventRange(body)
 	if err != nil {
 		return reply(400, entry{})

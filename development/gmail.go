@@ -2,7 +2,9 @@ package development
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"mime"
@@ -19,7 +21,7 @@ import (
 func (w *wire) gmail(u *url.URL, body fields) (sdk.HTTPResponse, error) {
 	s := w.state
 	path := strings.TrimPrefix(u.Path, "/gmail/v1/users/me/")
-	history := strconv.Itoa(len(s.Mailbox) + 1)
+	history := s.gmailHistory(len(s.Mailbox))
 	switch path {
 	case "watch":
 		s.Watching = true
@@ -103,4 +105,15 @@ func gmailLabel(v mail.Summary) string {
 		return "SENT"
 	}
 	return "INBOX"
+}
+
+// Gmail uses decimal watermarks, not positional offsets. Integration assigns
+// a fresh namespace on bootstrap and reset. The same mailbox revision must
+// appear in watch, profile, push and history, even across process restarts.
+func (s *state) gmailBaseRevision() uint64 {
+	sum := sha256.Sum256([]byte("gmail.history/" + s.Namespace))
+	return (binary.BigEndian.Uint64(sum[:8]) >> 2) + 1
+}
+func (s *state) gmailHistory(position int) string {
+	return strconv.FormatUint(s.gmailBaseRevision()+uint64(position), 10)
 }

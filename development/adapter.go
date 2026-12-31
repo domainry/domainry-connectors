@@ -195,10 +195,16 @@ func (a *adapter) Call(ctx context.Context, r sdk.CallRequest) (sdk.CallResult, 
 					break
 				}
 			}
-			if !strict && a.pair == knowledge && (r.OperationKey == "search" || r.OperationKey == "fetch") {
+			if !strict && nativeContextRead(a.pair, r.OperationKey) {
 				// Keep authentication, input validation and the response decoder on the native path.
-				w := &wire{state: st, op: r.OperationKey, project: p}
+				w := &wire{state: st, op: r.OperationKey, project: p, scope: sdk.Connection{TenantID: r.Connection.TenantID, Key: r.Connection.Key}}
 				r.Connection.Config, r.Secrets = settings(a.pair)
+				if a.pair == knowledge && strings.HasPrefix(r.OperationKey, "analysis_table_") {
+					if p.external == "" {
+						return nil, denied
+					}
+					r.Connection.Config["analysis_document_ids"] = []string{p.external}
+				}
 				provider, e := a.build(w)
 				if e != nil {
 					return nil, e
@@ -255,6 +261,10 @@ func (a *adapter) Call(ctx context.Context, r sdk.CallRequest) (sdk.CallResult, 
 		}
 		w := &wire{project: p, console: a.consolePath, key: r.Connection.Key, state: st, op: r.OperationKey, source: fingerprint(r.RequestRef)}
 		if DevelopmentPath(a.pair, r.OperationKey) == "capture" {
+			w.digest, err = captureDigest(r.Payload)
+			if err != nil {
+				return nil, err
+			}
 			for i := range st.Inbox {
 				old := &st.Inbox[i]
 				if old.Source == w.source && old.Operation == w.op {
@@ -266,7 +276,12 @@ func (a *adapter) Call(ctx context.Context, r sdk.CallRequest) (sdk.CallResult, 
 		if a.pair == graph && (r.OperationKey == "calendar_event_create" || r.OperationKey == "calendar_event_update") {
 			w.graphZones = calendarZones(r.Payload)
 		}
-		if outbound(a.pair, r.OperationKey) {
+		if a.pair == "accounting/quickbooks" && r.OperationKey == "create_journal_entry" {
+			w.journalKey, err = validEntry(r.Payload, a.pair)
+			if err != nil {
+				return nil, err
+			}
+		} else if outbound(a.pair, r.OperationKey) {
 			result, err = w.outbound(r)
 			if err != nil {
 				return nil, err

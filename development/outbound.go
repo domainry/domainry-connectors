@@ -4,11 +4,13 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	sdk "github.com/domainry/domainry-connector-sdk"
-	"github.com/domainry/domainry-connectors/internal/accounting/journal"
 	"net/mail"
+	"strconv"
 	"strings"
 	"time"
+
+	sdk "github.com/domainry/domainry-connector-sdk"
+	"github.com/domainry/domainry-connectors/internal/accounting/journal"
 )
 
 func outbound(pair, op string) bool {
@@ -38,6 +40,21 @@ func fingerprint(value string) string {
 	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(value)))[:16]
 }
+
+// Compare the complete request without putting sensitive fields in the preview.
+// Keep numeric identifiers intact, and ignore JSON key order and whitespace.
+func captureDigest(raw []byte) (string, error) {
+	in, err := readInput(raw)
+	if err != nil {
+		return "", err
+	}
+	data, err := json.Marshal(in)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
+}
+
 func validEntry(raw []byte, pair string) (string, error) {
 	var in struct {
 		Batch    string `json:"batch_key"`
@@ -45,10 +62,11 @@ func validEntry(raw []byte, pair string) (string, error) {
 		Date     string `json:"transaction_date"`
 		Currency string
 		Lines    []struct {
-			Side    string
-			Amount  int64
-			Account string `json:"account_id"`
-			Tax     string `json:"tax_code"`
+			Side       string
+			Amount     int64
+			Account    string `json:"account_id"`
+			Tax        string `json:"tax_code"`
+			Department string `json:"department_id"`
 		}
 	}
 	if json.Unmarshal(raw, &in) != nil {
@@ -56,13 +74,23 @@ func validEntry(raw []byte, pair string) (string, error) {
 	}
 	e := journal.Entry{BatchKey: in.Batch, EntryKey: in.Key, TransactionDate: in.Date, Currency: in.Currency}
 	for _, l := range in.Lines {
-		if pair == "accounting/quickbooks" && (!chartContains("Account", l.Account) || !chartContains("TaxCode", l.Tax)) {
+		e.Lines = append(e.Lines, journal.Line{Side: l.Side, Amount: l.Amount, AccountID: l.Account, TaxCode: l.Tax, DepartmentID: l.Department})
+	}
+	entry, err := journal.Validate(e)
+	if err != nil {
+		return "", err
+	}
+	for _, line := range entry.Lines {
+		if !journalAccount(pair, line.AccountID) || !chartContains("TaxCode", line.TaxCode) {
 			return "", denied
 		}
-		e.Lines = append(e.Lines, journal.Line{Side: l.Side, Amount: l.Amount, AccountID: l.Account, TaxCode: l.Tax})
+		if pair == "accounting/freee" && line.DepartmentID != "" {
+			if id, err := strconv.ParseInt(line.DepartmentID, 10, 64); err != nil || id <= 0 {
+				return "", denied
+			}
+		}
 	}
-	_, err := journal.Validate(e)
-	return in.Key, err
+	return entry.EntryKey, nil
 }
 
 // Capture at the operation boundary for providers requiring credentials,
@@ -83,7 +111,7 @@ func (w *wire) outbound(r sdk.CallRequest) (sdk.CallResult, error) {
 	id := fmt.Sprintf("dev_%s_%d", w.state.Namespace, w.captureSequence())
 	var receipt any
 	switch w.state.Pair {
-	case "accounting/quickbooks", "accounting/freee", "accounting/money_forward":
+	case "accounting/freee", "accounting/money_forward":
 		key, err := validEntry(r.Payload, w.state.Pair)
 		if err != nil {
 			return empty, err

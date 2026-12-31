@@ -55,7 +55,8 @@ func TestDirectoryContract(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			offline, e := dev.BindProject(build, "", academy)(new(memory))
+			store := new(memory)
+			offline, e := dev.BindProject(build, "", academy)(store)
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -85,7 +86,7 @@ func TestDirectoryContract(t *testing.T) {
 						request.Connection.Config = d.cfg
 						request.Secrets = map[string]string{"api_key": "offline", "access_token": "offline", "api_token": "offline"}
 					}
-					res, e := a.Call(ctx, request)
+					res, e := store.checkedRead(t, ctx, a, request)
 					if e != nil {
 						t.Fatal(e)
 					}

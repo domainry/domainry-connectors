@@ -299,9 +299,27 @@ func TestCoverage(t *testing.T) {
 	}
 }
 func TestOutbound(t *testing.T) {
+	pending := map[string]bool{}
+	for pair, build := range constructors {
+		a, err := build(&wireStub{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range a.Descriptor().Operations {
+			if dev.DevelopmentPath(pair, o.Key) == "capture" {
+				pending[pair+"/"+o.Key] = true
+			}
+		}
+	}
 	for _, tc := range []struct{ pair, op, input string }{
-		{"accounting/freee", "create_journal_entry", `{"batch_key": "b", "entry_key": "e", "currency": "JPY", "transaction_date": "2026-01-01", "lines": [{"side": "debit", "amount": 1000, "account_id": "1", "tax_code": "2"}, {"side": "credit", "amount": 1000, "account_id": "1", "tax_code": "2"}]}`},
-		{"accounting/money_forward", "create_journal_entry", `{"batch_key": "b", "entry_key": "e", "currency": "JPY", "transaction_date": "2026-01-01", "lines": [{"side": "debit", "amount": 1000, "account_id": "1", "tax_code": "2"}, {"side": "credit", "amount": 1000, "account_id": "1", "tax_code": "2"}]}`},
+		{"accounting/quickbooks", "create_journal_entry", `{"batch_key":"b","entry_key":"e","currency":"JPY","transaction_date":"2026-01-01","lines":[{"side":"debit","amount":1000,"account_id":"101","tax_code":"2"},{"side":"credit","amount":1000,"account_id":"102","tax_code":"2"}]}`},
+		{"email/smtp", "send_file_email", `{"to":["buyer@example.invalid"],"subject":"private-subject","text":"private-body","_runtime_attachment_base64":"cHJpdmF0ZS1maWxl","_runtime_attachment_filename":"private-report.txt","_runtime_attachment_content_type":"text/plain"}`},
+		{"email/smtp", "send_email", `{"to":["buyer@example.invalid"],"subject":"private-subject","text":"private-body"}`},
+		{"email/smtp", "send_security_email", `{"to":["buyer@example.invalid"],"subject":"private-subject","text":"private-body"}`},
+		{"collaboration/slack", "send_message", `{"recipient":"orders","message":"private-body"}`},
+		{"webhook/http", "send", `{"order":"private-body"}`},
+		{"accounting/freee", "create_journal_entry", `{"batch_key": "b", "entry_key": "e", "currency": "JPY", "transaction_date": "2026-01-01", "lines": [{"side": "debit", "amount": 1000, "account_id": "1", "tax_code": "2"}, {"side": "credit", "amount": 1000, "account_id": "2", "tax_code": "2"}]}`},
+		{"accounting/money_forward", "create_journal_entry", `{"batch_key": "b", "entry_key": "e", "currency": "JPY", "transaction_date": "2026-01-01", "lines": [{"side": "debit", "amount": 1000, "account_id": "1", "tax_code": "2"}, {"side": "credit", "amount": 1000, "account_id": "2", "tax_code": "2"}]}`},
 		{"collaboration/dingtalk", "send_message", `{"recipient": "room", "message": "private-body"}`},
 		{"collaboration/discord", "send_message", `{"recipient": "room", "message": "private-body"}`},
 		{"collaboration/enterprise_wechat", "send_message", `{"recipient": "room", "message": "private-body"}`},
@@ -325,11 +343,17 @@ func TestOutbound(t *testing.T) {
 		{"whatsapp/meta_cloud_api", "send_message", `{"recipient": "room", "message": "private-body"}`},
 	} {
 		t.Run(tc.pair+"/"+tc.op, func(t *testing.T) {
+			key := tc.pair + "/" + tc.op
+			if !pending[key] {
+				t.Fatal("unlisted or repeated capture", key)
+			}
+			delete(pending, key)
 			m := new(memory)
 			build := constructors[tc.pair]
-			if _, err := m.call(t, build, tc.op, "{}"); err == nil {
-				t.Fatal("empty delivery")
+			if _, err := m.call(t, build, tc.op, "{}"); (tc.pair == "webhook/http") != (err == nil) {
+				t.Fatal("unexpected empty delivery behavior", err)
 			}
+			m = new(memory)
 			a, e := dev.Bind(build)(m)
 			if e != nil {
 				t.Fatal(e)
@@ -339,22 +363,79 @@ func TestOutbound(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			set("timeout")
-			if _, err := m.call(t, build, tc.op, tc.input); err == nil {
-				t.Fatal("timeout accepted")
-			}
-			set("unavailable")
-			if _, err := m.call(t, build, tc.op, tc.input); err == nil {
-				t.Fatal("did not fail")
+			for _, fault := range []string{"timeout", "rejected", "unavailable"} {
+				set(fault)
+				before := string(m.data)
+				if _, err := m.call(t, build, tc.op, tc.input); err == nil || before != string(m.data) {
+					t.Fatal("fault committed state", fault)
+				}
 			}
 			set("")
-			if _, err := m.call(t, build, tc.op, tc.input); err != nil {
+			first, err := m.call(t, build, tc.op, tc.input)
+			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(string(m.data), `"sequence":1`) || strings.Contains(string(m.data), "private-") {
+			before := string(m.data)
+			again, err := m.call(t, build, tc.op, tc.input)
+			if err != nil || again.ResponseRef != first.ResponseRef || string(again.Payload) != string(first.Payload) || before != string(m.data) {
+				t.Fatal("unstable retry", err)
+			}
+			different := strings.NewReplacer("private-body", "private-data", "1000", "2000", `"temperature": 20`, `"temperature": 21`).Replace(tc.input)
+			if different == tc.input || len(different) != len(tc.input) {
+				t.Fatal("invalid conflict fixture")
+			}
+			if _, err = m.call(t, build, tc.op, different); err == nil || before != string(m.data) {
+				t.Fatal("same-length conflict applied")
+			}
+			redacted, err := a.(interface {
+				PreviewGranted([]byte, map[string]string) ([]byte, error)
+			}).PreviewGranted(m.data, map[string]string{})
+			if err != nil || !strings.Contains(string(redacted), `"inbox":[]`) {
+				t.Fatal("capture visible without operation grant", err)
+			}
+			view, err := a.(preview).PreviewScenario(m.data)
+			var snapshot struct {
+				Operations []struct {
+					Operation string
+					Targets   map[string][]struct{ Value, Label string } `json:"target_choices"`
+				}
+			}
+			if json.Unmarshal(view, &snapshot) != nil || strings.Contains(string(redacted), "target_choices") {
+				t.Fatal("invalid target grants")
+			}
+			found := false
+			for _, o := range snapshot.Operations {
+				if o.Operation != tc.op {
+					continue
+				}
+				found = true
+				if (tc.pair == "webhook/http") != (len(o.Targets) == 0) {
+					t.Fatal("missing or unexpected choices", o)
+				}
+				for _, options := range o.Targets {
+					if len(options) == 0 {
+						t.Fatal("empty choices")
+					}
+					for _, option := range options {
+						if option.Value == "" || option.Label == "" {
+							t.Fatal("invalid choice")
+						}
+					}
+				}
+			}
+			if !found {
+				t.Fatal("missing operation")
+			}
+			if err != nil || strings.Contains(string(view), `"digest"`) || strings.Contains(string(view), "private-") || !strings.Contains(string(view), `"sequence":1`) {
+				t.Fatal("invalid redacted preview", err)
+			}
+			if !strings.Contains(string(m.data), `"sequence":1`) || strings.Contains(string(m.data), "private-") || strings.Contains(string(m.data), "cHJpdmF0ZS1maWxl") {
 				t.Fatal("invalid capture")
 			}
 		})
+	}
+	if len(pending) != 0 {
+		t.Fatal("missing captures", pending)
 	}
 }
 
@@ -397,10 +478,7 @@ func TestAllOperationInputParity(t *testing.T) {
 			if op.Key != "test_connection" {
 				d := official.Descriptor()
 				req := sdk.CallRequest{ConnectorKey: d.ConnectorKey, ProviderKey: d.ProviderKey, OperationKey: op.Key, Mode: op.Mode, ContractSHA256: op.ContractSHA256, RequestRef: "offline-contract", Principal: sdk.Principal{TenantID: "t"}, Connection: sdk.Connection{Key: "demo", TenantID: "t", ConnectorKey: d.ConnectorKey, ProviderKey: d.ProviderKey}, Delivery: op.Mode != sdk.ModeCall}
-				invalid := []string{"[", "{} {}", "[]"}
-				if pair == "payment/stripe" {
-					invalid = append(invalid, "null")
-				}
+				invalid := []string{"[", "{} {}", "[]", "null", "  null\n", ""}
 				for _, payload := range invalid {
 					req.Payload = json.RawMessage(payload)
 					if _, err := official.Call(t.Context(), req); err == nil {

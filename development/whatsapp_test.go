@@ -64,7 +64,7 @@ func TestWhatsAppBusinessTemplateParity(t *testing.T) {
 					r.Connection.Config = map[string]any{"phone_number_id": "phone", "business_account_id": "company"}
 					r.Secrets = map[string]string{"access_token": "offline"}
 				}
-				return adapter.Call(ctx, r)
+				return m.checkedRead(t, ctx, adapter, r)
 			}
 			id := (sdk.DevelopmentTarget{Tenant: "t", Connection: "demo", Object: "shipment", Record: tc.record}).ExternalReference()
 			for _, filter := range []string{"", "APPROVED", "REJECTED"} {

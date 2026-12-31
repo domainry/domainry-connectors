@@ -146,3 +146,55 @@ func TestTallyAuthorizedActionFields(t *testing.T) {
 		})
 	}
 }
+
+func TestIncomingResourceBeforeNotification(t *testing.T) {
+	for _, tc := range []struct{ pair, op, payload, kind string }{
+		{"appointment_scheduling/google_calendar", "list_scheduled_events", "{}", "calendar_events.exists"},
+		{"appointment_scheduling/feishu_calendar", "calendar_event", `{"calendar_id":"primary","event_id":"123","time_zone":"UTC"}`, "feishu.calendar.event.created"},
+		{"appointment_scheduling/cal_com", "list_scheduled_events", "{}", "booking_created"},
+		{"appointment_scheduling/calendly", "list_scheduled_events", "{}", "invitee.created"},
+		{"feishu_mail/feishu", "mail_read", `{"message_id":"123"}`, "feishu_mail.message.notification"},
+		{"support/zendesk", "get_ticket", `{"ticket_id":"123"}`, "ticket.created"},
+		{"delivery_operations/linear", "list_delivery_items", "{}", "issue.create"},
+	} {
+		t.Run(tc.pair, func(t *testing.T) {
+			b := business{t: t, pair: tc.pair}
+			a, err := dev.Bind(constructors[tc.pair])(&b.m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			receive := func(title string) {
+				if err := a.(changer).ChangeScenario(t.Context(), "demo", []byte(`{"action":"receive","inbound":{"reference":"123","text":"`+title+`"}}`)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			receive("First appointment")
+			first := b.run(tc.op, tc.payload, true)
+			if !strings.Contains(first, "First appointment") || !strings.Contains(first, "123") {
+				t.Fatal(first)
+			}
+			verifyEvent(t, &b, tc.kind)
+			receive("stale")
+			if next := b.run(tc.op, tc.payload, true); next != first || strings.Contains(string(b.m.data), "stale") {
+				t.Fatal(next)
+			}
+		})
+	}
+}
+
+func TestIncomingBrowserTicket(t *testing.T) {
+	b := business{t: t, pair: "support/zendesk"}
+	a, err := dev.Bind(constructors[b.pair])(&b.m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{"first", "stale"} {
+		if err := a.(changer).ChangeScenario(t.Context(), "demo", []byte(`{"action":"receive","inbound":{"reference":"4c502043-24de-4595-ab75-42cf36a59b95","text":"`+title+`"}}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := b.run("list_tickets", "{}", true)
+	if !strings.Contains(out, `"count":1`) || !strings.Contains(out, `"subject":"first"`) || !strings.Contains(out, `"status":"new"`) || strings.Contains(out, "4c502043") {
+		t.Fatal(out)
+	}
+}

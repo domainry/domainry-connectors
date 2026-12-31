@@ -82,7 +82,7 @@ func TestProjectedSchedulingLink(t *testing.T) {
 			}
 			c := sdk.Connection{ConnectorKey: "appointment_scheduling", ProviderKey: "calendly", TenantID: "tenant", Key: "demo", Config: map[string]any{"development_profile": "offline-v1"}}
 			before := bytes.Clone(m.data)
-			res, err := a.Call(ctx, sdk.CallRequest{Connection: c, ConnectorKey: c.ConnectorKey, ProviderKey: c.ProviderKey, Principal: sdk.Principal{TenantID: c.TenantID}, OperationKey: o.Key, ContractSHA256: o.ContractSHA256, Mode: o.Mode, RequestRef: "studio", Payload: []byte(input)})
+			res, err := m.checkedRead(t, ctx, a, sdk.CallRequest{Connection: c, ConnectorKey: c.ConnectorKey, ProviderKey: c.ProviderKey, Principal: sdk.Principal{TenantID: c.TenantID}, OperationKey: o.Key, ContractSHA256: o.ContractSHA256, Mode: o.Mode, RequestRef: "studio", Payload: []byte(input)})
 			if (err == nil) != valid || err != nil && !bytes.Equal(before, m.data) {
 				t.Fatal(op, err)
 			}
@@ -166,7 +166,7 @@ func TestFeishuMeetingOwnershipAndTranscript(t *testing.T) {
 				continue
 			}
 			before := bytes.Clone(m.data)
-			res, err := a.Call(ctx, sdk.CallRequest{Connection: c, ConnectorKey: c.ConnectorKey, ProviderKey: c.ProviderKey, Principal: sdk.Principal{TenantID: c.TenantID}, OperationKey: o.Key, ContractSHA256: o.ContractSHA256, Mode: o.Mode, RequestRef: "lesson", Payload: []byte(payload)})
+			res, err := m.checkedRead(t, ctx, a, sdk.CallRequest{Connection: c, ConnectorKey: c.ConnectorKey, ProviderKey: c.ProviderKey, Principal: sdk.Principal{TenantID: c.TenantID}, OperationKey: o.Key, ContractSHA256: o.ContractSHA256, Mode: o.Mode, RequestRef: "lesson", Payload: []byte(payload)})
 			if (err == nil) != valid || err != nil && !bytes.Equal(before, m.data) {
 				t.Fatal(op, record, err)
 			}
@@ -202,9 +202,86 @@ func TestFeishuMeetingOwnershipAndTranscript(t *testing.T) {
 	if json.Unmarshal([]byte(ready), &v) != nil || v.Status != "ready" || v.RecordingStatus != "ready" || v.MinuteTitle != "Field trip" || v.DurationMS != "3300000" || v.TranscriptFormat != "srt" || !v.TimestampPreserved || !v.SpeakerPreserved || !strings.Contains(v.Transcript, v.MinuteTitle) || v.TranscriptSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(v.Transcript))) || v.MinuteToken == "" || v.RecordingID == "" {
 		t.Fatal(ready)
 	}
+	fixture := &minutesFixture{number: number, event: b.ID}
+	production, e := feishucalendar.New(fixture)
+	if e != nil {
+		t.Fatal(e)
+	}
+	native, e := production.Call(t.Context(), sdk.CallRequest{ConnectorKey: "appointment_scheduling", ProviderKey: "feishu_calendar", OperationKey: op, ContractSHA256: feishucalendar.FetchMeetingContent.ContractSHA256, Mode: sdk.ModeCall, Connection: sdk.Connection{ConnectorKey: "appointment_scheduling", ProviderKey: "feishu_calendar", Config: map[string]any{"base_url": "http://127.0.0.1", "app_id": "cli-test", "default_timezone": "UTC", "calendar_id": "calendar-primary"}}, Secrets: map[string]string{"access_token": "offline"}, Payload: []byte(query)})
+	var decoded feishucalendar.FetchMeetingContentOutput
+	if e != nil || fixture.calls != 4 || json.Unmarshal(native.Payload, &decoded) != nil || decoded != v {
+		t.Fatalf("native calls=%d err=%v result=%s offline=%s", fixture.calls, e, native.Payload, ready)
+	}
 	noID := fmt.Sprintf(`{%s,"meeting_no":%q}`, window, number)
 	if call("one", op, noID, true) != ready {
 		t.Fatal("unstable minutes")
 	}
 	call("two", op, noID, false)
+}
+
+func TestEventTypeScopeAndFilters(t *testing.T) {
+	const op = "list_event_types"
+	for _, provider := range []string{"cal_com", "calendly"} {
+		t.Run(provider, func(t *testing.T) {
+			b := business{t: t, pair: "appointment_scheduling/" + provider}
+			baseline := b.run(op, "{}", true)
+			if !strings.Contains(baseline, "30") {
+				t.Fatal(baseline)
+			}
+			if provider == "calendly" {
+				if !strings.Contains(b.run(op, `{"active":false}`, true), `"collection":[]`) {
+					t.Fatal("active filter")
+				}
+				for _, q := range []string{`{"user":"other"}`, `{"organization":"other"}`, `{"page_token":"expired"}`, `{"count":101}`} {
+					b.run(op, q, false)
+				}
+			} else {
+				for _, q := range []string{`{"username":"other"}`, `{"orgId":42}`, `{"eventSlug":"missing-owner"}`, `{"sortCreatedAt":"bad"}`} {
+					b.run(op, q, false)
+				}
+			}
+			if baseline != b.run(op, "{}", true) {
+				t.Fatal("failed scope changed catalog")
+			}
+		})
+	}
+}
+
+// Production uses the wall clock. The development scenario uses a virtual
+// clock, so compare completed meetings using an independent historical recording.
+type minutesFixture struct {
+	wireStub
+	number, event string
+	calls         int
+}
+
+func (w *minutesFixture) RoundTripHTTP(_ context.Context, r sdk.HTTPRequest) (sdk.HTTPResponse, error) {
+	u, e := url.Parse(r.URL)
+	if e != nil || u.Host != "127.0.0.1" || r.Method != "GET" {
+		return sdk.HTTPResponse{}, fmt.Errorf("unexpected meeting request")
+	}
+	w.calls++
+	token := "minute_" + w.number
+	link := "https://capture.invalid/minutes/" + token
+	var data any
+	switch u.Path {
+	case "/open-apis/vc/v1/meetings/list_by_no":
+		if u.Query().Get("meeting_no") != w.number {
+			return sdk.HTTPResponse{}, fmt.Errorf("meeting mismatch")
+		}
+		data = map[string]any{"has_more": false, "meeting_briefs": []any{map[string]string{"id": w.number, "meeting_no": w.number, "calendar_event_id": w.event, "start_time": "1767254400", "end_time": "1767257700"}}}
+	case "/open-apis/vc/v1/meetings/" + w.number + "/recording":
+		data = map[string]any{"recording": map[string]string{"id": "rec_" + w.number, "meeting_id": w.number, "url": link, "duration": "3300000"}}
+	case "/open-apis/minutes/v1/minutes/" + token:
+		data = map[string]any{"minute": map[string]string{"token": token, "title": "Field trip", "duration": "3300000", "note_id": "note_" + w.number, "url": link}}
+	case "/open-apis/minutes/v1/minutes/" + token + "/transcript":
+		if u.Query().Get("file_format") != "srt" || u.Query().Get("need_speaker") != "true" || u.Query().Get("need_timestamp") != "true" {
+			return sdk.HTTPResponse{}, fmt.Errorf("missing transcript options")
+		}
+		return sdk.HTTPResponse{StatusCode: 200, Headers: map[string][]string{"Content-Type": {"application/x-subrip"}}, Body: []byte("1\n00:00:00,000 --> 00:00:01,000\nHost: Field trip\n")}, nil
+	default:
+		return sdk.HTTPResponse{}, fmt.Errorf("unexpected meeting path")
+	}
+	raw, e := json.Marshal(map[string]any{"code": 0, "data": data})
+	return sdk.HTTPResponse{StatusCode: 200, Body: raw}, e
 }

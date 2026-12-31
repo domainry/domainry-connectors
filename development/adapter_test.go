@@ -15,7 +15,10 @@ import (
 	webhook "github.com/domainry/domainry-connectors/providers/webhook/http"
 )
 
-type memory struct{ data []byte }
+type memory struct {
+	data         []byte
+	rejectCommit bool
+}
 
 func (*memory) RoundTripHTTP(context.Context, sdk.HTTPRequest) (sdk.HTTPResponse, error) {
 	panic("external HTTP")
@@ -26,6 +29,9 @@ func (*memory) ExecuteSQL(context.Context, sdk.SQLRequest) (sdk.SQLResult, error
 func (*memory) ProbeScenario(context.Context) error { return nil }
 func (m *memory) RunScenario(ctx context.Context, run func([]byte) ([]byte, error)) error {
 	data, err := run(m.data)
+	if err == nil && m.rejectCommit {
+		return errCommit
+	}
 	if err == nil {
 		m.data = data
 	}
@@ -60,7 +66,7 @@ func (m *memory) callWithRef(t *testing.T, build, offline dev.Constructor, op, p
 	c := sdk.Connection{Key: "demo", TenantID: "t", ConnectorKey: d.ConnectorKey, ProviderKey: d.ProviderKey, Config: map[string]any{"development_profile": "offline-v1"}}
 	for _, o := range real.Descriptor().Operations {
 		if o.Key == op {
-			out, err := a.Call(t.Context(), sdk.CallRequest{ConnectorKey: c.ConnectorKey, ProviderKey: c.ProviderKey, Connection: c, Principal: sdk.Principal{TenantID: "t"}, OperationKey: op, Mode: o.Mode, ContractSHA256: o.ContractSHA256, Delivery: o.Mode != sdk.ModeCall, Payload: json.RawMessage(payload), RequestRef: ref})
+			out, err := m.checkedRead(t, t.Context(), a, sdk.CallRequest{ConnectorKey: c.ConnectorKey, ProviderKey: c.ProviderKey, Connection: c, Principal: sdk.Principal{TenantID: "t"}, OperationKey: op, Mode: o.Mode, ContractSHA256: o.ContractSHA256, Delivery: o.Mode != sdk.ModeCall, Payload: json.RawMessage(payload), RequestRef: ref})
 			if err == nil {
 				t.Log("executed", d.ConnectorKey+"/"+d.ProviderKey, op)
 			}
@@ -134,6 +140,13 @@ func TestCaptureRetryAndFailure(t *testing.T) {
 			before := string(b.m.data)
 			if second := b.run(tc.op, tc.input, true); second != first || before != string(b.m.data) || !strings.Contains(before, `"sequence":1`) {
 				t.Fatal("retry created a new delivery")
+			}
+			// Identical byte length and redacted preview do not make two deliveries identical.
+			changed := strings.NewReplacer("894623", "894624", "order-102", "order-103").Replace(tc.input)
+			b.run(tc.op, changed, false)
+			b.run(tc.op, "  "+tc.input+" ", true)
+			if before != string(b.m.data) {
+				t.Fatal("retry changed capture state")
 			}
 			if strings.Contains(before, "894623") || strings.Contains(before, "Protected") {
 				t.Fatal("security mail exposed")

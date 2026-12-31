@@ -296,10 +296,11 @@ func (a *adapter) PreviewConnection(key string, raw []byte, grants map[string]st
 	}
 	inbox := []message{}
 	for _, m := range st.Inbox {
-		if time.Since(time.UnixMilli(m.Created)) < 24*time.Hour {
-			if m.Detail != nil && (!allowed("op/"+m.Operation) || !slices.Contains(a.defaults[key].PreviewTargets, m.Detail.Target)) {
+		if allowed("op/"+m.Operation) && time.Since(time.UnixMilli(m.Created)) < 24*time.Hour {
+			if m.Detail != nil && !slices.Contains(a.defaults[key].PreviewTargets, m.Detail.Target) {
 				m.Detail = nil
 			}
+			m.Digest = ""
 			inbox = append(inbox, m)
 		}
 	}
@@ -324,6 +325,9 @@ func (a *adapter) PreviewConnection(key string, raw []byte, grants map[string]st
 			path = "replay"
 		}
 		item := map[string]any{"operation": o.Key, "mode": o.Mode, "contract_sha256": o.ContractSHA256, "kind": kind, "path": path, "resource": capability.Resource, "faults": capability.Faults, "examples": count}
+		if choices := a.defaults[key].choices(a.pair, o.Key, st.Flows); len(choices) > 0 {
+			item["target_choices"] = choices
+		}
 		if capability.Query != nil {
 			item["query"] = capability.Query
 		}

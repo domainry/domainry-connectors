@@ -95,6 +95,9 @@ func (w *wire) stripeRequest(r sdk.HTTPRequest) (sdk.HTTPResponse, error) {
 			return sdk.HTTPResponse{}, denied
 		}
 	}
+	if w.op == "list_balance_transactions" && (u.Path != "/v1/balance_transactions" || r.Method != "GET") {
+		return sdk.HTTPResponse{}, denied
+	}
 	result, err := w.state.stripeOperation(w.op, parts, input)
 	if err != nil {
 		return sdk.HTTPResponse{StatusCode: 400, Body: []byte(`{"error":{"code":"invalid_scenario_transition"}}`)}, nil
@@ -130,6 +133,19 @@ func (s *state) stripeOperation(op string, path []string, f url.Values) (any, er
 		p = book.Records[path[1]]
 	}
 	switch op {
+	case "list_balance_transactions":
+		args := fields{}
+		for k, v := range f {
+			if len(v) != 1 {
+				return nil, denied
+			}
+			if k == "limit" {
+				args[k] = json.Number(v[0])
+			} else {
+				args[k] = v[0]
+			}
+		}
+		return s.balance(args)
 	case "create_customer":
 		p = s.newPayment("cus", "customer", "")
 		p.Name = f.Get("name")

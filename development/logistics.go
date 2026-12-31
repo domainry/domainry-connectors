@@ -160,3 +160,40 @@ func (s *state) shipment(p projectData, r sdk.CallRequest) (any, error) {
 	f.Amount = qty
 	return out, nil
 }
+
+var quoteEndpoints = map[string]string{
+	"logistics/ups":   "/api/rating/v2409/Rate",
+	"logistics/dhl":   "/rates",
+	"logistics/fedex": "/rate/v1/rates/quotes",
+}
+
+func logisticsRead(pair, op string) bool {
+	return op == "quote_rates" && quoteEndpoints[pair] != "" || pair == "logistics/shopify_fulfillment" && op == "list_fulfillment_orders"
+}
+
+// The provider has already converted the public input into a native request.
+// Process only the declared read operation and return a provider envelope.
+func (w *wire) logisticsRequest(r sdk.HTTPRequest) (sdk.HTTPResponse, error) {
+	in, e := readInput(r.Body)
+	if e != nil || r.Method != "POST" {
+		return sdk.HTTPResponse{}, denied
+	}
+	var result fields
+	if w.op == "quote_rates" {
+		if r.URL != origin+quoteEndpoints[w.state.Pair] {
+			return sdk.HTTPResponse{}, denied
+		}
+		result, e = rate(strings.TrimPrefix(w.state.Pair, "logistics/"), in)
+	} else {
+		if r.URL != shopify.Endpoint(shopify.Config{ShopDomain: "127.0.0.1"}) || !strings.HasPrefix(textField(in, "query"), "query FulfillmentOrders(") {
+			return sdk.HTTPResponse{}, denied
+		}
+		params := objectField(in, "variables")
+		result, e = w.state.fulfillmentOrder(w.project, fields{"order_id": params["id"], "cursor": params["after"]})
+	}
+	w.observed = true
+	if e != nil {
+		return reply(400, fields{})
+	}
+	return reply(200, result)
+}

@@ -131,8 +131,7 @@ func (s *state) ticket(op string, in fields) (fields, error) {
 		if textField(in, "subject") == "" || in["id"] != nil {
 			return nil, denied
 		}
-		s.Sequence++
-		id = strconv.FormatInt(s.Sequence, 10)
+		id = s.newRecordNumber(tickets)
 		row = in
 		row["id"] = s.Sequence
 		if row["status"] == nil {
@@ -308,8 +307,7 @@ func (s *state) task(provider, op string, in fields) (fields, error) {
 		}
 	}
 	if create {
-		s.Sequence++
-		id = strconv.FormatInt(s.Sequence, 10)
+		id = s.newRecordNumber(tasks)
 		row = fields{"id": id}
 		switch provider {
 		case "jira":
@@ -362,4 +360,14 @@ func (s *state) task(provider, op string, in fields) (fields, error) {
 		return fields{"data": true}, nil
 	}
 	return row, nil
+}
+
+func (s *state) newRecordNumber(rows collection) string {
+	for {
+		s.Sequence++
+		id := strconv.FormatInt(s.Sequence, 10)
+		if rows[id] == nil {
+			return id
+		}
+	}
 }

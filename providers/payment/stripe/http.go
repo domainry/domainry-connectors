@@ -136,3 +136,33 @@ func stringList(value any) []string {
 	}
 	return result
 }
+
+// A dropped filter can turn a source-specific reconciliation into an
+// unfiltered ledger read. Fail before issuing either a live or a local call.
+func balanceQuery(destination url.Values, input map[string]any) error {
+	invalid := func() error {
+		return connector.PermanentError("stripe.request_invalid", errors.New("invalid balance transaction filters"))
+	}
+	for k, v := range input {
+		switch k {
+		case "limit":
+			n, ok := v.(float64)
+			if !ok || n < 1 || n > 100 || float64(int(n)) != n {
+				return invalid()
+			}
+			destination.Set(k, strconv.Itoa(int(n)))
+		case "type", "payout", "source", "starting_after", "ending_before":
+			text, ok := v.(string)
+			if !ok || strings.TrimSpace(text) == "" || strings.ContainsAny(text, "\r\n") {
+				return invalid()
+			}
+			destination.Set(k, strings.TrimSpace(text))
+		default:
+			return invalid()
+		}
+	}
+	if destination.Has("starting_after") && destination.Has("ending_before") {
+		return invalid()
+	}
+	return nil
+}
