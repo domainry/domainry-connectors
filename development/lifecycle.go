@@ -3,6 +3,7 @@ package development
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/domainry/domainry-connectors/internal/shopify"
 	"maps"
 	"slices"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 // Persist only operational references and amounts. Documents, personal
 // identity evidence and signing credentials never enter the scenario.
 type flow struct {
+	Expires   int64  `json:"expires,omitempty"`
 	Parent    string `json:"parent,omitempty"`
 	ID        string `json:"id"`
 	Object    string `json:"object"`
@@ -83,7 +85,8 @@ func (s *state) move(id, action string) error {
 	f.Changed = s.Clock
 	return s.workflowEvent(f)
 }
-func (s *state) executeFlow(r sdk.CallRequest) (fields, error) {
+func (s *state) executeFlow(r sdk.CallRequest) (fields, error) { return s.executeScopedFlow(r, "") }
+func (s *state) executeScopedFlow(r sdk.CallRequest, parent string) (fields, error) {
 	in, err := readInput(r.Payload)
 	if err != nil {
 		return nil, err
@@ -92,19 +95,20 @@ func (s *state) executeFlow(r sdk.CallRequest) (fields, error) {
 	case "payment":
 		return s.wallet(r.OperationKey, in)
 	case "esign":
-		return s.envelope(r.ProviderKey, r.OperationKey, in)
+		return s.envelope(r.ProviderKey, r.OperationKey, in, parent)
 	case "logistics":
 		return s.ship(r.ProviderKey, r.OperationKey, in)
 	case "kyc_risk":
 		f := s.Flows[textField(in, "inquiry_id")]
 		if r.OperationKey == "create_inquiry" {
-			if textField(in, "inquiry_template_id") == "" {
+			if textField(in, "inquiry_template_id") == "" && parent == "" {
 				return nil, denied
 			}
 			f = s.newFlow(s.id("inq"), "inquiry", "created")
+			f.Parent = parent
 			f.Reference = textField(in, "reference-id")
 		}
-		if f == nil {
+		if f == nil || f.Parent != parent || f.Object != "inquiry" {
 			return nil, denied
 		}
 		return fields{"data": fields{"type": "inquiry", "id": f.ID, "attributes": fields{"status": f.Status, "reference-id": f.Reference}}}, nil
@@ -142,14 +146,23 @@ func (s *state) wallet(op string, in fields) (fields, error) {
 	}
 	if op == "create_native_payment_order" {
 		amount := minor(in, "amount_minor")
-		if f != nil || amount == 0 || textField(in, "subject") == "" || textField(in, "expires_at") != "" {
+		if f != nil || amount == 0 || textField(in, "subject") == "" {
 			return nil, denied
+		}
+		var expires int64
+		if raw := textField(in, "expires_at"); raw != "" {
+			at, err := time.Parse(time.RFC3339, raw)
+			if err != nil || at.Unix() <= s.Clock {
+				return nil, denied
+			}
+			expires = at.Unix()
 		}
 		status := "notpay"
 		if ali {
 			status = "wait_buyer_pay"
 		}
 		f = s.newFlow(id, "order", status)
+		f.Expires = expires
 		f.Amount = amount
 		f.Reference = s.id("txn")
 	}
@@ -181,7 +194,7 @@ func (s *state) wallet(op string, in fields) (fields, error) {
 	}
 	return fields{"merchant_order_no": id, "status": f.Status, "amount_minor": f.Amount, "currency": "CNY", "provider_order_no": f.Reference}, nil
 }
-func (s *state) envelope(provider, op string, in fields) (fields, error) {
+func (s *state) envelope(provider, op string, in fields, parent string) (fields, error) {
 	render := func(f *flow) fields {
 		switch provider {
 		case "adobe_sign":
@@ -197,6 +210,9 @@ func (s *state) envelope(provider, op string, in fields) (fields, error) {
 	}
 	id := textField(in, "envelope_id")
 	f := s.Flows[id]
+	if f != nil && (f.Parent != parent || f.Object != "envelope") {
+		return nil, denied
+	}
 	input := objectField(in, "input")
 	switch op {
 	case "list_envelope_status_changes":
@@ -214,7 +230,7 @@ func (s *state) envelope(provider, op string, in fields) (fields, error) {
 		items := []fields{}
 		for _, id := range slices.Sorted(maps.Keys(s.Flows)) {
 			f := s.Flows[id]
-			if !time.Unix(f.Changed, 0).Before(from) {
+			if f.Parent == parent && f.Object == "envelope" && !time.Unix(f.Changed, 0).Before(from) {
 				items = append(items, render(f))
 			}
 		}
@@ -231,9 +247,11 @@ func (s *state) envelope(provider, op string, in fields) (fields, error) {
 			status = "sent"
 		}
 		f = s.newFlow(s.id("env"), "envelope", status)
+		f.Parent = parent
 	case "send_envelope":
 		if provider == "signnow" && id != "" && len(input) > 0 && f == nil {
 			f = s.newFlow(id, "envelope", "draft")
+			f.Parent = parent
 		}
 		if f == nil || f.Status != "draft" {
 			return nil, denied
@@ -272,7 +290,7 @@ func (s *state) ship(provider, op string, in fields) (fields, error) {
 	input := objectField(in, "input")
 	if provider == "shopify_fulfillment" {
 		key := map[string]string{"create_fulfillment": "fulfillmentCreate", "update_fulfillment_tracking": "fulfillmentTrackingInfoUpdate", "cancel_fulfillment": "fulfillmentCancel"}[op]
-		f := s.Flows[textField(in, "fulfillment_id")]
+		f := s.Flows[shopify.GID("Fulfillment", textField(in, "fulfillment_id"))]
 		if op == "create_fulfillment" {
 			if len(input) == 0 {
 				return nil, denied
@@ -294,7 +312,7 @@ func (s *state) ship(provider, op string, in fields) (fields, error) {
 			f.Reference = textField(input, "number")
 		}
 		row := fields{"id": f.ID, "status": f.Status}
-		if f.Reference != "" {
+		if f.Reference != "" && op != "cancel_fulfillment" {
 			row["trackingInfo"] = []fields{{"number": f.Reference}}
 		}
 		return fields{"data": fields{key: fields{"fulfillment": row, "userErrors": []any{}}}}, nil

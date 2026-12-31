@@ -50,7 +50,7 @@ func TestCompleteDescriptorAndContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprintf("%x", sha256.Sum256(raw))
-	const want = "e1b0d5422cc4bbbf559357fa82c8743fc33160779409dc6ae1e1ba876d77ddac"
+	const want = "3a9a5e58b9be23660f523935175a4080997d105727ed6cb78cfdd7a964dcdff9"
 	if got != want {
 		t.Fatalf("descriptor SHA-256=%s", got)
 	}
@@ -203,5 +203,29 @@ func TestRequestContractFailsClosed(t *testing.T) {
 	_, err = adapter.Call(t.Context(), connector.CallRequest{ConnectorKey: ConnectorKey, ProviderKey: ProviderKey, OperationKey: operation.Key, ContractSHA256: strings.Repeat("0", 64), Mode: operation.Mode})
 	if err == nil {
 		t.Fatal("stale operation contract was accepted")
+	}
+}
+
+func TestReconciliationUsesOnlyChargeIdentity(t *testing.T) {
+	for _, v := range []struct {
+		charge string
+		want   string
+	}{{`"ch_test"`, "ch_test"}, {`null`, ""}, {`{"id":"ch_nested","private":"hidden"}`, ""}} {
+		stub := &transportStub{response: connector.HTTPResponse{StatusCode: 200, Body: []byte(`{"id":"pi_test","client_secret":"hidden","amount":1267,"currency":"usd","status":"succeeded","latest_charge":` + v.charge + `}`)}}
+		adapter, err := New(stub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		op := operationByKey(t, adapter.Descriptor(), "retrieve_payment_intent")
+		out, err := adapter.Call(t.Context(), connector.CallRequest{ConnectorKey: ConnectorKey, ProviderKey: ProviderKey, OperationKey: op.Key, Mode: op.Mode, ContractSHA256: op.ContractSHA256, Connection: connector.Connection{Config: map[string]any{"base_url": "http://localhost"}}, Secrets: map[string]string{"api_key": "sk_test_resolved"}, RequestRef: "retrieve-test", Payload: []byte(`{"payment_intent":"pi_test"}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result struct {
+			Latest string `json:"latest_charge"`
+		}
+		if json.Unmarshal(out.Payload, &result) != nil || result.Latest != v.want || strings.Contains(string(out.Payload), "hidden") {
+			t.Fatal("unexpected field projection")
+		}
 	}
 }

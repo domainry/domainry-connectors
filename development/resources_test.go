@@ -2,6 +2,8 @@ package development_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -80,5 +82,38 @@ func TestParameterMatching(t *testing.T) {
 	}
 	if _, err := m.call(t, postgres.New, "sample_query", strings.Replace(input, "993", "992", 1)); err == nil {
 		t.Fatal("cross-order sample")
+	}
+}
+
+func TestPDFStorageIntegrity(t *testing.T) {
+	for _, pair := range []string{"file_storage/local", "file_storage/s3"} {
+		t.Run(pair, func(t *testing.T) {
+			storage := business{pair: pair, t: t}
+			previous := ""
+			for _, title := range []string{"Invoice 23", "Invoice 24"} {
+				out, e := new(memory).call(t, pdf.New, "render_pdf", fmt.Sprintf(`{"title":%q,"content":"Paid"}`, title))
+				var file struct {
+					Data   string `json:"document_base64"`
+					SHA256 string
+					Bytes  int
+				}
+				if e != nil || json.Unmarshal(out.Payload, &file) != nil || file.SHA256 == previous || file.Bytes == 0 {
+					t.Fatal(e)
+				}
+				previous = file.SHA256
+				path := fmt.Sprintf(`{"path":"receipts/%s.b64"}`, file.SHA256)
+				storage.run("put_text", fmt.Sprintf(`{"path":"receipts/%s.b64","content":%q}`, file.SHA256, file.Data), true)
+				var response struct{ Content string }
+				if json.Unmarshal([]byte(storage.run("get_text", path, true)), &response) != nil {
+					t.Fatal("storage response")
+				}
+				data, e := base64.StdEncoding.DecodeString(response.Content)
+				if e != nil || len(data) != file.Bytes || fmt.Sprintf("%x", sha256.Sum256(data)) != file.SHA256 || !strings.HasPrefix(string(data), "%PDF-") {
+					t.Fatal("download mismatch")
+				}
+				storage.run("delete", path, true)
+				storage.run("get_text", path, false)
+			}
+		})
 	}
 }

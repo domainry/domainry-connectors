@@ -163,6 +163,11 @@ func (a *adapter) Call(ctx context.Context, r sdk.CallRequest) (sdk.CallResult, 
 		}
 		p := defaults.projectFor(a.pair)
 		if facts, ok := sdk.DevelopmentProjectionFromContext(ctx); ok && defaults.Project != nil {
+			if a.pair == knowledge && (r.OperationKey == "search" || r.OperationKey == "fetch") {
+				if e := resolveDocumentText(ctx, r.Connection, facts); e != nil {
+					return nil, e
+				}
+			}
 			if err := p.applyProjection(facts, r.Connection); err != nil {
 				return nil, err
 			}
@@ -190,7 +195,19 @@ func (a *adapter) Call(ctx context.Context, r sdk.CallRequest) (sdk.CallResult, 
 					break
 				}
 			}
-			if strict {
+			if !strict && a.pair == knowledge && (r.OperationKey == "search" || r.OperationKey == "fetch") {
+				// Keep authentication, input validation and the response decoder on the native path.
+				w := &wire{state: st, op: r.OperationKey, project: p}
+				r.Connection.Config, r.Secrets = settings(a.pair)
+				provider, e := a.build(w)
+				if e != nil {
+					return nil, e
+				}
+				result, err = provider.Call(ctx, r)
+				if err == nil && (!w.observed || len(result.SecretUpdates) > 0) {
+					return nil, denied
+				}
+			} else if strict {
 				result, err = st.lookup(r)
 			} else {
 				if contextRead(a.pair, r.OperationKey) {
@@ -236,13 +253,30 @@ func (a *adapter) Call(ctx context.Context, r sdk.CallRequest) (sdk.CallResult, 
 			}
 			return json.Marshal(st)
 		}
-		w := &wire{console: a.consolePath, key: r.Connection.Key, state: st, op: r.OperationKey, source: fingerprint(r.RequestRef)}
+		w := &wire{project: p, console: a.consolePath, key: r.Connection.Key, state: st, op: r.OperationKey, source: fingerprint(r.RequestRef)}
+		if DevelopmentPath(a.pair, r.OperationKey) == "capture" {
+			for i := range st.Inbox {
+				old := &st.Inbox[i]
+				if old.Source == w.source && old.Operation == w.op {
+					w.duplicate = old
+					break
+				}
+			}
+		}
+		if a.pair == graph && (r.OperationKey == "calendar_event_create" || r.OperationKey == "calendar_event_update") {
+			w.graphZones = calendarZones(r.Payload)
+		}
 		if outbound(a.pair, r.OperationKey) {
 			result, err = w.outbound(r)
 			if err != nil {
 				return nil, err
 			}
-			defaults.preview(st, r)
+			if w.conflict {
+				return nil, denied
+			}
+			if w.duplicate == nil {
+				defaults.preview(st, r)
+			}
 			return json.Marshal(st)
 		}
 		r.Connection.Config, r.Secrets = settings(a.pair)
@@ -261,7 +295,12 @@ func (a *adapter) Call(ctx context.Context, r sdk.CallRequest) (sdk.CallResult, 
 		if (!w.observed && a.pair != pdf) || len(result.SecretUpdates) > 0 {
 			return nil, denied
 		}
-		defaults.preview(st, r)
+		if w.conflict {
+			return nil, denied
+		}
+		if w.duplicate == nil {
+			defaults.preview(st, r)
+		}
 		return json.Marshal(st)
 	})
 	if err != nil {

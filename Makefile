@@ -46,7 +46,7 @@ license-check:
 dependency-license-check:
 	@report="$$(mktemp)"; errors="$$(mktemp)"; \
 	trap 'rm -f "$$report" "$$errors"' EXIT; \
-	if ! GOTOOLCHAIN=go1.26.6 go run github.com/google/go-licenses@v1.6.0 report ./... >"$$report" 2>"$$errors"; then \
+	if ! GOTOOLCHAIN=go1.26.12 go run github.com/google/go-licenses@v1.6.0 report ./... >"$$report" 2>"$$errors"; then \
 		cat "$$errors" >&2; \
 		exit 1; \
 	fi; \
@@ -57,6 +57,6 @@ dependency-license-check:
 	fi
 
 vulnerability-check:
-	GOTOOLCHAIN=go1.26.6 go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+	GOTOOLCHAIN=go1.26.12 go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
 
 release-check: fmt-check test vet boundary catalog-check license-check dependency-license-check vulnerability-check

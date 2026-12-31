@@ -29,6 +29,9 @@ func BindProject(build Constructor, console, raw string) Constructor {
 }
 
 func (d defaults) valid(pair string) bool {
+	if d.Project != nil && d.Project.FormKeys != nil && pair != "lead_source/tally" && pair != "website_form/tally" {
+		return false
+	}
 	if d.Project != nil && !UsesBusinessContext(pair) || !d.Project.valid() || len(d.Prices) > 100 || len(d.PreviewTargets) > 32 {
 		return false
 	}

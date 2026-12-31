@@ -91,23 +91,25 @@ type object struct {
 	Type    string `json:"type"`
 }
 type state struct {
-	Slots     map[string]slot             `json:"slots,omitempty"`
-	Watching  bool                        `json:"watching,omitempty"`
-	Flows     map[string]*flow            `json:"flows,omitempty"`
-	Records   map[string]collection       `json:"records,omitempty"`
-	Fault     string                      `json:"fault,omitempty"`
-	Samples   map[string]sample           `json:"samples,omitempty"`
-	Mailbox   []letter                    `json:"mailbox,omitempty"`
-	Calendars map[string]map[string]entry `json:"calendars,omitempty"`
-	Namespace string                      `json:"namespace"`
-	Clock     int64                       `json:"clock"`
-	Payments  *ledger                     `json:"payments,omitempty"`
-	Events    []event                     `json:"events,omitempty"`
-	Version   int                         `json:"version"`
-	Pair      string                      `json:"pair"`
-	Sequence  int64                       `json:"sequence"`
-	Inbox     []message                   `json:"inbox,omitempty"`
-	Objects   map[string]object           `json:"objects,omitempty"`
+	FormSubmissions int                         `json:"form_submissions,omitempty"`
+	SyncHistory     map[string][]string         `json:"sync_history,omitempty"`
+	Slots           map[string]slot             `json:"slots,omitempty"`
+	Watching        bool                        `json:"watching,omitempty"`
+	Flows           map[string]*flow            `json:"flows,omitempty"`
+	Records         map[string]collection       `json:"records,omitempty"`
+	Fault           string                      `json:"fault,omitempty"`
+	Samples         map[string]sample           `json:"samples,omitempty"`
+	Mailbox         []letter                    `json:"mailbox,omitempty"`
+	Calendars       map[string]map[string]entry `json:"calendars,omitempty"`
+	Namespace       string                      `json:"namespace"`
+	Clock           int64                       `json:"clock"`
+	Payments        *ledger                     `json:"payments,omitempty"`
+	Events          []event                     `json:"events,omitempty"`
+	Version         int                         `json:"version"`
+	Pair            string                      `json:"pair"`
+	Sequence        int64                       `json:"sequence"`
+	Inbox           []message                   `json:"inbox,omitempty"`
+	Objects         map[string]object           `json:"objects,omitempty"`
 }
 
 func decode(data []byte, pair string) (*state, error) {
@@ -124,6 +126,10 @@ func decode(data []byte, pair string) (*state, error) {
 
 // No client, endpoint resolver, AWS credential chain or underlying transport.
 type wire struct {
+	duplicate       *message
+	conflict        bool
+	project         projectData
+	graphZones      []fields
 	console, key    string
 	notificationKey notificationKey
 	wallet          *walletSigner
@@ -136,7 +142,21 @@ type wire struct {
 func (w *wire) ExecuteSQL(context.Context, sdk.SQLRequest) (sdk.SQLResult, error) {
 	return sdk.SQLResult{}, denied
 }
+
+// The bounded outbox is also the idempotency window. Revalidate every
+// request through its regular adapter and never re-store a duplicate body.
+func (w *wire) captureSequence() int64 {
+	if w.duplicate != nil {
+		return w.duplicate.Sequence
+	}
+	return w.state.Sequence + 1
+}
 func (w *wire) record(dest, text string, n int) {
+	if old := w.duplicate; old != nil {
+		w.observed = true
+		w.conflict = old.Destination != dest || old.Text != text || old.Bytes != n
+		return
+	}
 	s := w.state
 	s.Sequence++
 	if len(dest) > 128 {
@@ -202,8 +222,9 @@ func (w *wire) RoundTripHTTP(ctx context.Context, r sdk.HTTPRequest) (sdk.HTTPRe
 		if json.Unmarshal(r.Body, &m) != nil || m.Channel == "" {
 			return sdk.HTTPResponse{}, denied
 		}
+		seq := w.captureSequence()
 		w.record(fingerprint(m.Channel), safeReference(m.Text), len(r.Body))
-		return sdk.HTTPResponse{StatusCode: 200, Body: []byte(fmt.Sprintf(`{"ok":true,"ts":"1700000000.%06d"}`, w.state.Sequence))}, nil
+		return sdk.HTTPResponse{StatusCode: 200, Body: []byte(fmt.Sprintf(`{"ok":true,"ts":"1700000000.%06d"}`, seq))}, nil
 	case webhook:
 		if r.Method != "POST" || r.URL != origin+"/outbound" || len(r.SecretHeaders) != 0 {
 			return sdk.HTTPResponse{}, denied

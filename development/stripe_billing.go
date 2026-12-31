@@ -2,10 +2,13 @@ package development
 
 import (
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 )
+
+var developmentAccount = regexp.MustCompile(`^acct_dev_[A-Za-z0-9_]{1,64}$`)
 
 // Test methods are local aliases. Never accept a card number or bank token.
 func (s *state) stripeBilling(op string, p *payment, path []string, f url.Values) (any, error) {
@@ -169,12 +172,22 @@ func (s *state) stripeBilling(op string, p *payment, path []string, f url.Values
 		if op == "retrieve_connect_account" && len(path) == 2 {
 			acct = path[1]
 		}
-		if !strings.HasPrefix(acct, "acct_dev_") {
+		if !developmentAccount.MatchString(acct) {
 			return nil, denied
 		}
-		if op == "retrieve_connect_account" {
-			return fields{"id": acct, "object": "account", "charges_enabled": false, "payouts_enabled": false, "details_submitted": false}, nil
+		account := book.Records[acct]
+		if account == nil {
+			account = &payment{Object: "account", ID: acct, Status: "restricted"}
+			book.Records[acct] = account
 		}
+		if op == "retrieve_connect_account" {
+			enabled := account.Status == "enabled"
+			return fields{"id": acct, "object": "account", "charges_enabled": enabled, "payouts_enabled": enabled, "details_submitted": enabled || account.Status == "rejected"}, nil
+		}
+		if account.Status == "enabled" {
+			return nil, denied
+		}
+		account.Status = "onboarding"
 		return fields{"object": "account_link", "created": s.Clock, "expires_at": s.Clock + 300, "url": "https://capture.invalid/onboarding/" + url.PathEscape(acct)}, nil
 	}
 	return nil, denied

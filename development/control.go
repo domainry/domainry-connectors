@@ -110,7 +110,11 @@ func (a *adapter) ChangeGranted(ctx context.Context, key string, input []byte, g
 			}
 		case "receive":
 			if cmd.Inbound != nil && UsesBusinessContext(a.pair) {
-				a.defaults[key].projectFor(a.pair).seedInbound(s, cmd.Inbound)
+				project := a.defaults[key].projectFor(a.pair)
+				project.seedInbound(s, cmd.Inbound)
+				if err := project.mapForm(cmd.Inbound); err != nil {
+					return nil, err
+				}
 			}
 			if cmd.Inbound == nil || grants != nil && grants["event/"+a.fixtureType()] == "" || s.fixture(*cmd.Inbound) != nil {
 				return nil, denied
@@ -138,6 +142,14 @@ func (a *adapter) ChangeGranted(ctx context.Context, key string, input []byte, g
 				return nil, denied
 			}
 			s.Clock += cmd.Seconds
+			for id, f := range s.Flows {
+				if f.Object == "order" && f.Expires != 0 && f.Expires <= s.Clock && (f.Status == "wait_buyer_pay" || f.Status == "notpay") {
+					if err := s.move(id, "cancel"); err != nil {
+						return nil, err
+					}
+					f.Changed = f.Expires
+				}
+			}
 		case "price":
 			code := strings.ToLower(cmd.Currency)
 			if s.Pair != stripe || !priceKey.MatchString(cmd.ID) || !currencyCode.MatchString(code) || cmd.Amount <= 0 || cmd.Amount > 99999999 {
@@ -166,6 +178,9 @@ func (a *adapter) ChangeGranted(ctx context.Context, key string, input []byte, g
 			}
 			p := s.book().Records[cmd.ID]
 			if p == nil {
+				return nil, denied
+			}
+			if p.Object == "account" && grants != nil && grants["op/create_connect_account_link"] == "" {
 				return nil, denied
 			}
 			if err := s.transition(p, cmd.Action); err != nil {
@@ -308,9 +323,26 @@ func (a *adapter) PreviewConnection(key string, raw []byte, grants map[string]st
 		if count > 0 && (kind == "sample" || path == "project") {
 			path = "replay"
 		}
-		operations = append(operations, map[string]any{"operation": o.Key, "mode": o.Mode, "contract_sha256": o.ContractSHA256, "kind": kind, "path": path, "resource": capability.Resource, "faults": capability.Faults, "examples": count})
+		item := map[string]any{"operation": o.Key, "mode": o.Mode, "contract_sha256": o.ContractSHA256, "kind": kind, "path": path, "resource": capability.Resource, "faults": capability.Faults, "examples": count}
+		if capability.Query != nil {
+			item["query"] = capability.Query
+		}
+		if capability.Reference != nil {
+			item["reference"] = capability.Reference
+		}
+		operations = append(operations, item)
 	}
-	return json.Marshal(map[string]any{"resources": st.resources(), "event_types": kinds, "inbound": inbound, "targeted": EventTarget(a.pair) != nil, "fault": st.Fault, "operations": operations, "provider": a.pair, "clock": st.Clock, "inbox": inbox, "events": summaries})
+	resources := st.resources()
+	if st.Pair == stripe && !allowed("op/create_connect_account_link") {
+		resources = slices.DeleteFunc(resources, func(row fields) bool {
+			if row["object"] != "account" {
+				return false
+			}
+			row["actions"] = []string{}
+			return !allowed("op/retrieve_connect_account")
+		})
+	}
+	return json.Marshal(map[string]any{"resources": resources, "event_types": kinds, "inbound": inbound, "targeted": EventTarget(a.pair) != nil, "fault": st.Fault, "operations": operations, "provider": a.pair, "clock": st.Clock, "inbox": inbox, "events": summaries})
 }
 
 // DrainScenarioEvents advances a private acknowledgement only after normal

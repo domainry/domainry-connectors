@@ -131,3 +131,93 @@ func TestDirectoryContract(t *testing.T) {
 		})
 	}
 }
+
+// Use the same adapter and scenario for two distinct parents with the same
+// display name. A successful directory lookup alone cannot prove isolation.
+func TestDirectoryChildIsolation(t *testing.T) {
+	for provider, key := range map[string]string{"jira": "summary", "linear": "title", "asana": "name", "monday": "item_name", "netsuite": "title", "odoo": "name", "sap_business_one": "ProjectName", "confluence": "", "notion_docs": "", "readme": "", "zendesk_guide": "", "intercom_articles": "", "help_scout_docs": ""} {
+		t.Run(provider, func(t *testing.T) {
+			connector := "delivery_operations"
+			if key == "" {
+				connector = "help_center"
+			}
+			m := new(memory)
+			a, e := dev.BindProject(constructors[connector+"/"+provider], "", academy)(m)
+			if e != nil {
+				t.Fatal(e)
+			}
+			c := sdk.Connection{Key: "demo", TenantID: "tenant", ConnectorKey: connector, ProviderKey: provider, Config: map[string]any{"development_profile": "offline-v1"}}
+			parent := func(record string) string {
+				id := (sdk.DevelopmentTarget{Tenant: "tenant", Connection: "demo", Object: "course", Record: record}).ExternalReference()
+				if provider == "readme" {
+					return "category-" + id
+				}
+				return id
+			}
+			call := func(record, op, raw string, ok bool) string {
+				t.Helper()
+				ctx, e := sdk.WithDevelopmentProjection(t.Context(), sdk.DevelopmentProjection{Action: "course.manage", Object: "course", Record: record, Fields: map[string]any{"title": "Same name"}})
+				if e != nil {
+					t.Fatal(e)
+				}
+				for _, o := range a.Descriptor().Operations {
+					if o.Key != op {
+						continue
+					}
+					before := string(m.data)
+					out, e := a.Call(ctx, sdk.CallRequest{Connection: c, Principal: sdk.Principal{TenantID: c.TenantID}, ConnectorKey: connector, ProviderKey: provider, OperationKey: op, ContractSHA256: o.ContractSHA256, Mode: o.Mode, RequestRef: record + op, Payload: []byte(raw)})
+					if (e == nil) != ok || (!ok && before != string(m.data)) {
+						t.Fatal(op, e, raw)
+					}
+					return string(out.Payload)
+				}
+				t.Fatal(op)
+				return ""
+			}
+			list := "list_delivery_items"
+			if key == "" {
+				list = "list_articles"
+			}
+			for _, name := range []string{"alpine", "coastal"} {
+				if strings.Contains(call(name, list, "{}", true), "alpine") {
+					t.Fatal("parent leaked")
+				}
+				if key != "" {
+					call(name, "create_delivery_item", fmt.Sprintf(`{"fields":{%q:%q}}`, key, name), true)
+				} else {
+					input := map[string]string{"confluence": `{"title":"LABEL","status":"current"}`, "notion_docs": `{"properties":{"LABEL":{"title":[]}}}`, "readme": `{"title":"LABEL","slug":"LABEL"}`, "zendesk_guide": `{"article":{"title":"LABEL","locale":"en-us"}}`, "intercom_articles": `{"title":"LABEL","author_id":123}`, "help_scout_docs": `{"name":"LABEL","text":"body"}`}[provider]
+					create := func(id string) string {
+						return fmt.Sprintf(`{"collection_id":%q,"input":%s}`, id, strings.ReplaceAll(input, "LABEL", name))
+					}
+					call(name, "create_article", create(parent("wrong")), false)
+					call(name, "create_article", create(parent(name)), true)
+				}
+			}
+			for _, name := range []string{"alpine", "coastal"} {
+				out := call(name, list, "{}", true)
+				if !strings.Contains(out, name) || strings.Contains(out, "alpine") && strings.Contains(out, "coastal") {
+					t.Fatal(out)
+				}
+			}
+			id := "1"
+			if key == "" {
+				if provider == "readme" {
+					id = "alpine"
+				}
+				call("coastal", "get_article", fmt.Sprintf(`{"article_id":%q}`, id), false)
+				if strings.Contains(call("coastal", "search_articles", `{"query":"alpine"}`, true), "alpine") {
+					t.Fatal("wrong parent")
+				}
+			} else {
+				if provider == "jira" {
+					id = "DEV-1"
+				}
+				call("coastal", "update_delivery_item", fmt.Sprintf(`{"item_key":%q,"fields":{%q:"edited"}}`, id, key), false)
+				call("alpine", "update_delivery_item", fmt.Sprintf(`{"item_key":%q,"fields":{%q:"edited"}}`, id, key), true)
+				if !strings.Contains(call("alpine", list, "{}", true), "edited") {
+					t.Fatal("lost edit")
+				}
+			}
+		})
+	}
+}

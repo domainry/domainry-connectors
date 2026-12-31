@@ -92,3 +92,54 @@ func TestRecordJourneys(t *testing.T) {
 		t.Fatal("lost ticket")
 	}
 }
+
+func TestArticleLocaleSelection(t *testing.T) {
+	b := business{t: t, pair: "help_center/zendesk_guide"}
+	b.run("create_article", `{"collection_id":"4","input":{"article":{"title":"Draft"}}}`, false)
+	for _, locale := range []string{"en-us", "zh-cn"} {
+		b.run("create_article", fmt.Sprintf(`{"collection_id":"4","input":{"article":{"title":"Manual %s","locale":%q}}}`, locale, locale), true)
+	}
+	b.run("get_article", `{"article_id":"1","locale":"zh-cn"}`, false)
+	b.run("get_article", `{"article_id":"1","locale":"en-US"}`, true)
+	for op, in := range map[string]string{"list_articles": `{"locale":"zh-cn"}`, "search_articles": `{"query":"Manual","locale":"zh-cn"}`} {
+		out := b.run(op, in, true)
+		if !strings.Contains(out, "Manual zh-cn") || strings.Contains(out, "Manual en-us") {
+			t.Fatal(out)
+		}
+	}
+}
+
+func TestCollectionPageBoundaries(t *testing.T) {
+	b := business{t: t, pair: "product_event/posthog"}
+	for _, name := range []string{"one", "two", "three"} {
+		b.run("capture_event", fmt.Sprintf(`{"event":%q,"distinct_id":"a"}`, name), true)
+	}
+	b.run("capture_event", `{"event":"other","distinct_id":"b"}`, true)
+	page := b.run("list_events", `{"distinct_id":"a","limit":2}`, true)
+	if !strings.Contains(page, "offset=2") || strings.Contains(page, "other") || strings.Contains(page, `"one"`) {
+		t.Fatal(page)
+	}
+	last := b.run("list_events", `{"distinct_id":"a","limit":2,"offset":2}`, true)
+	if !strings.Contains(last, `"one"`) || !strings.Contains(last, `"next":null`) || strings.Contains(last, `"two"`) {
+		t.Fatal(last)
+	}
+	b.run("list_events", `{"limit":1001}`, false)
+	b.run("list_events", `{"offset":-1}`, false)
+	if empty := b.run("list_events", `{"offset":999,"limit":1000}`, true); !strings.Contains(empty, `"results":[]`) {
+		t.Fatal(empty)
+	}
+	b = business{t: t, pair: "delivery_operations/jira"}
+	for _, name := range []string{"first", "second"} {
+		b.run("create_delivery_item", fmt.Sprintf(`{"fields":{"summary":%q}}`, name), true)
+	}
+	b.run("list_delivery_items", `{"maxResults":1}`, false)
+	b.run("list_delivery_items", `{"cursor":"unsupported"}`, false)
+	b.run("list_delivery_items", `{"maxResults":2}`, true)
+	b = business{t: t, pair: "help_center/zendesk_guide"}
+	for _, name := range []string{"first", "second"} {
+		b.run("create_article", fmt.Sprintf(`{"collection_id":"4","input":{"article":{"title":%q,"locale":"en-us"}}}`, name), true)
+	}
+	b.run("list_articles", `{"page_size":1}`, false)
+	b.run("search_articles", `{"query":"second","page_size":1}`, true)
+	b.run("list_articles", `{"updated_since":"2026-01-01T00:00:00Z"}`, false)
+}

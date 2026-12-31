@@ -255,7 +255,8 @@
         {"key":"id","name":"Payment intent ID","type":"text"},
         {"key":"status","name":"Status","type":"text"},
         {"key":"amount","name":"Amount","type":"integer"},
-        {"key":"currency","name":"Currency","type":"text"}
+        {"key":"currency","name":"Currency","type":"text"},
+        {"key":"latest_charge","name":"Latest charge ID","type":"text"}
       ]
     },
     {

@@ -38,6 +38,10 @@ func (m *memory) call(t *testing.T, build dev.Constructor, op, payload string) (
 }
 func (m *memory) callWith(t *testing.T, build, offline dev.Constructor, op, payload string) (sdk.CallResult, error) {
 	t.Helper()
+	return m.callWithRef(t, build, offline, op, payload, "request")
+}
+func (m *memory) callWithRef(t *testing.T, build, offline dev.Constructor, op, payload, ref string) (sdk.CallResult, error) {
+	t.Helper()
 	a, err := offline(m)
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +60,7 @@ func (m *memory) callWith(t *testing.T, build, offline dev.Constructor, op, payl
 	c := sdk.Connection{Key: "demo", TenantID: "t", ConnectorKey: d.ConnectorKey, ProviderKey: d.ProviderKey, Config: map[string]any{"development_profile": "offline-v1"}}
 	for _, o := range real.Descriptor().Operations {
 		if o.Key == op {
-			out, err := a.Call(t.Context(), sdk.CallRequest{ConnectorKey: c.ConnectorKey, ProviderKey: c.ProviderKey, Connection: c, Principal: sdk.Principal{TenantID: "t"}, OperationKey: op, Mode: o.Mode, ContractSHA256: o.ContractSHA256, Delivery: o.Mode != sdk.ModeCall, Payload: json.RawMessage(payload), RequestRef: "request"})
+			out, err := a.Call(t.Context(), sdk.CallRequest{ConnectorKey: c.ConnectorKey, ProviderKey: c.ProviderKey, Connection: c, Principal: sdk.Principal{TenantID: "t"}, OperationKey: op, Mode: o.Mode, ContractSHA256: o.ContractSHA256, Delivery: o.Mode != sdk.ModeCall, Payload: json.RawMessage(payload), RequestRef: ref})
 			if err == nil {
 				t.Log("executed", d.ConnectorKey+"/"+d.ProviderKey, op)
 			}
@@ -106,5 +110,34 @@ func TestReadAfterWrite(t *testing.T) {
 	}
 	if _, err := m.call(t, s3.New, "get_text", `{"path":"invoice.txt"}`); err == nil {
 		t.Fatal("deleted object still readable")
+	}
+}
+
+func TestCaptureRetryAndFailure(t *testing.T) {
+	for _, tc := range []struct{ pair, op, input string }{
+		{"collaboration/slack", "send_message", `{"recipient":"orders","message":"order-102"}`},
+		{"email/smtp", "send_security_email", `{"to":["demo@example.invalid"],"subject":"Protected","text":"894623"}`},
+		{"email/ses", "send_security_email", `{"to":["demo@example.invalid"],"subject":"Protected","text":"894623"}`},
+		{"webhook/http", "send", `{"order":"order-102"}`},
+	} {
+		t.Run(tc.pair, func(t *testing.T) {
+			b := business{t: t, pair: tc.pair}
+			for _, fault := range []string{"timeout", "rejected", "unavailable"} {
+				b.seed(`{"action":"fault","id":"` + fault + `"}`)
+				b.run(tc.op, tc.input, false)
+				if strings.Contains(string(b.m.data), `"sequence":1`) {
+					t.Fatal("fault created capture")
+				}
+			}
+			b.seed(`{"action":"fault"}`)
+			first := b.run(tc.op, tc.input, true)
+			before := string(b.m.data)
+			if second := b.run(tc.op, tc.input, true); second != first || before != string(b.m.data) || !strings.Contains(before, `"sequence":1`) {
+				t.Fatal("retry created a new delivery")
+			}
+			if strings.Contains(before, "894623") || strings.Contains(before, "Protected") {
+				t.Fatal("security mail exposed")
+			}
+		})
 	}
 }

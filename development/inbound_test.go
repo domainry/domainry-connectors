@@ -95,6 +95,9 @@ func TestTallyNewSubmissionsKeepFormAndHaveDistinctIDs(t *testing.T) {
 			}
 		}
 		state := string(b.m.data)
+		if !strings.Contains(state, "Robotics 1") || !strings.Contains(state, "Robotics 2") {
+			t.Fatal(state)
+		}
 		ids := regexp.MustCompile(`"responseId":"([^"]+)"`).FindAllStringSubmatch(state, -1)
 		forms := regexp.MustCompile(`"formId":"([^"]+)"`).FindAllStringSubmatch(state, -1)
 		if len(ids) != 2 || len(forms) != 2 || ids[0][1] == ids[1][1] || forms[0][1] != forms[1][1] {
@@ -107,5 +110,39 @@ func TestTallyNewSubmissionsKeepFormAndHaveDistinctIDs(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestTallyAuthorizedActionFields(t *testing.T) {
+	const form = `{"demo":{"project":{"key":"classes","objects":[{"key":"booking","name":"Field visit","fields":{"title":"text","seats":"integer","confirmed":"boolean"}}],"form_keys":{"title":"question_A","seats":"question_B","confirmed":"question_C"}}}}`
+	for _, pair := range []string{"lead_source/tally", "website_form/tally"} {
+		t.Run(pair, func(t *testing.T) {
+			m := new(memory)
+			a, err := dev.BindProject(constructors[pair], "", form)(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			send := func(input string, ok bool) {
+				t.Helper()
+				before := string(m.data)
+				err := a.(changer).ChangeScenario(t.Context(), "demo", []byte(`{"action":"receive","inbound":`+input+"}"))
+				if (err == nil) != ok || !ok && before != string(m.data) {
+					t.Fatal(input, err)
+				}
+			}
+			send("{}", true)
+			const linked = `{"reference":"123","text":"Birds","answers":[{"key":"seats","value":5},{"key":"confirmed","type":"INPUT_NUMBER","value":false},{"key":"title","value":"Birds"}]}`
+			send(linked, true)
+			for _, s := range []string{`"key":"question_A"`, `"key":"question_B"`, `"key":"question_C"`, `"value":5`, `"type":"CHECKBOXES"`, `"value":false`, `"value":"Birds"`, `"responseId":"123"`} {
+				if !strings.Contains(string(m.data), s) {
+					t.Fatal(s, string(m.data))
+				}
+			}
+			send(`{"reference":"123"}`, false)
+			send(strings.Replace(linked, "seats", "unknown", 1), false)
+			send(strings.Replace(linked, "seats", "title", 1), false)
+			send(strings.Replace(linked, ":5", ":5.2", 1), false)
+			send(strings.Replace(linked, "false", "1", 1), false)
+		})
 	}
 }

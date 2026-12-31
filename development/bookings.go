@@ -32,6 +32,7 @@ func bookingOperation(pair, op string) bool {
 }
 
 type slot struct {
+	Owner     string    `json:"owner,omitempty"`
 	Service   string    `json:"service,omitempty"`
 	Meeting   string    `json:"meeting,omitempty"`
 	ID        string    `json:"id"`
@@ -235,6 +236,7 @@ func (s *state) booking(r sdk.CallRequest, in fields, p projectData) (any, error
 				return nil, denied
 			}
 		}
+		b.Owner = p.external
 		b.Meeting = fmt.Sprintf("%09d", s.Sequence+100000000)
 		s.Slots[id] = b
 		return fields{"event_id": id, "join_url": "https://capture.invalid/meeting/" + b.Meeting, "attendees": people, "provider": "feishu_calendar"}, nil

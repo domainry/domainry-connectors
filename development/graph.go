@@ -9,9 +9,55 @@ import (
 	"time"
 
 	sdk "github.com/domainry/domainry-connector-sdk"
+	"github.com/domainry/domainry-connector-sdk/calendar"
 )
 
 const graph = "microsoft_365/microsoft"
+
+// Advertise the subset of installed IANA zones required by this write.
+// The production adapter still checks offsets and resolves DST folds.
+func calendarZones(payload []byte) []fields {
+	req, _ := readInput(payload)
+	seen := map[string]bool{"UTC": true}
+	zones := []fields{{"alias": "UTC"}}
+	for _, k := range []string{"event", "changes"} {
+		obj := objectField(req, k)
+		for _, key := range []string{"start", "end"} {
+			zone := textField(objectField(obj, key), "time_zone")
+			if zone == "" || zone == "Local" || seen[zone] {
+				continue
+			}
+			if _, err := time.LoadLocation(zone); err == nil {
+				seen[zone] = true
+				zones = append(zones, fields{"alias": zone})
+			}
+		}
+	}
+	return zones
+}
+
+// Calendar writes request outlook.timezone="UTC". Store and compare instants,
+// never wall-clock strings from different zones.
+func graphUTC(input fields) error {
+	for _, key := range []string{"start", "end"} {
+		moment := objectField(input, key)
+		if moment == nil {
+			continue
+		}
+		zone := textField(moment, "timeZone")
+		raw := textField(moment, "dateTime")
+		stamp, err := calendar.LocalDateTime(raw, zone)
+		if err != nil {
+			return denied
+		}
+		t, err := time.Parse(time.RFC3339Nano, stamp)
+		if err != nil {
+			return denied
+		}
+		input[key] = fields{"timeZone": "UTC", "dateTime": t.UTC().Format("2006-01-02T15:04:05.999999999")}
+	}
+	return nil
+}
 
 // Graph native payloads remain behind the production SDK adapter.
 func (w *wire) graphRequest(r sdk.HTTPRequest) (sdk.HTTPResponse, error) {
@@ -23,7 +69,7 @@ func (w *wire) graphRequest(r sdk.HTTPRequest) (sdk.HTTPResponse, error) {
 	s := w.state
 	path := strings.TrimPrefix(u.Path, "/v1.0/me/")
 	if strings.HasPrefix(path, "outlook/supportedTimeZones") {
-		return reply(200, fields{"value": []fields{{"alias": "UTC"}}})
+		return reply(200, fields{"value": w.graphZones})
 	}
 	if path == "calendars" {
 		s.calendar("primary")
@@ -90,6 +136,9 @@ func (w *wire) graphRequest(r sdk.HTTPRequest) (sdk.HTTPResponse, error) {
 		}
 	default:
 		return sdk.HTTPResponse{}, denied
+	}
+	if err := graphUTC(body); err != nil {
+		return sdk.HTTPResponse{}, err
 	}
 	maps.Copy(e, body)
 	a, b, err := graphRange(e)

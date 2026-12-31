@@ -38,7 +38,7 @@ func (s *state) collection(name string) collection {
 }
 
 func (c collection) page(in fields) ([]fields, error) {
-	for _, key := range []string{"cursor", "offset", "nextPageToken", "jql", "provider_filter", "domain", "filter", "updated_since", "startAt", "skip", "q"} {
+	for _, key := range []string{"cursor", "offset", "nextPageToken", "jql", "fields", "provider_filter", "domain", "filter", "updated_since", "startAt", "skip", "q"} {
 		if v, ok := in[key]; ok && fmt.Sprint(v) != "" && fmt.Sprint(v) != "0" {
 			return nil, denied
 		}
@@ -62,10 +62,12 @@ func (c collection) page(in fields) ([]fields, error) {
 				continue
 			}
 		}
-		out = append(out, row)
+		// These adapters cannot supply a native continuation token. Do not
+		// tell a caller it has the last page when a matching row was omitted.
 		if len(out) == limit {
-			break
+			return nil, sdk.PermanentError("development.pagination_unsupported", denied)
 		}
+		out = append(out, row)
 	}
 	return out, nil
 }
@@ -107,7 +109,7 @@ func (s *state) records(r sdk.CallRequest) (any, error) {
 	case "product_event":
 		return s.product(r.OperationKey, in)
 	case "app_review":
-		return s.review(r.OperationKey, in)
+		return s.collection("reviews").review(r.OperationKey, in, s.Clock)
 	case "delivery_operations":
 		return s.task(r.ProviderKey, r.OperationKey, in)
 	case "help_center":
@@ -155,6 +157,18 @@ func (s *state) article(provider, op string, in fields) (fields, error) {
 		if op == "search_articles" && textField(in, "query") == "" {
 			return nil, denied
 		}
+		if locale := textField(in, "locale"); locale != "" {
+			if provider != "zendesk_guide" {
+				return nil, denied
+			}
+			selected := collection{}
+			for id, v := range articles {
+				if strings.EqualFold(textField(v, "locale"), locale) {
+					selected[id] = v
+				}
+			}
+			articles = selected
+		}
 		rows, err := articles.page(in)
 		if err != nil {
 			return nil, err
@@ -167,9 +181,15 @@ func (s *state) article(provider, op string, in fields) (fields, error) {
 	}
 	id := textField(in, "article_id")
 	row := articles[id]
+	if locale := textField(in, "locale"); locale != "" && (provider != "zendesk_guide" || !strings.EqualFold(textField(row, "locale"), locale)) {
+		return nil, denied
+	}
 	change := objectField(in, "input")
 	if provider == "zendesk_guide" {
 		change = objectField(change, "article")
+		if op == "create_article" && textField(change, "locale") == "" {
+			return nil, denied
+		}
 	}
 	switch op {
 	case "create_article":

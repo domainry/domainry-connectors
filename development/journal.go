@@ -6,6 +6,8 @@ import (
 	"fmt"
 	sdk "github.com/domainry/domainry-connector-sdk"
 	"maps"
+	"net/mail"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -21,10 +23,19 @@ func (s *state) post(kind string, v any) {
 	}
 	var amount int64
 	var typ string
+	source := p.ID
 	switch kind {
 	case "payment_intent.succeeded":
+		if p.LatestCharge == "" {
+			p.LatestCharge = "ch_" + fingerprint(p.ID)
+		}
+		source = p.LatestCharge
 		amount, typ = p.Received, "charge"
 	case "invoice.paid":
+		if p.Charge == "" {
+			p.Charge = "ch_" + fingerprint(p.ID)
+		}
+		source = p.Charge
 		amount, typ = p.PaidAmount, "charge"
 	case "refund.created":
 		amount, typ = -p.Amount, "refund"
@@ -45,7 +56,7 @@ func (s *state) post(kind string, v any) {
 	if journal[id] != nil {
 		return
 	}
-	journal[id] = fields{"object": "balance_transaction", "id": id, "source": p.ID, "amount": amount, "fee": 0, "net": amount, "currency": p.Currency, "created": s.Clock, "type": typ, "status": "available", "available_on": s.Clock}
+	journal[id] = fields{"object": "balance_transaction", "id": id, "source": source, "amount": amount, "fee": 0, "net": amount, "currency": p.Currency, "created": s.Clock, "type": typ, "status": "available", "available_on": s.Clock}
 }
 func (s *state) balance(in fields) (fields, error) {
 	for k := range in {
@@ -53,13 +64,13 @@ func (s *state) balance(in fields) (fields, error) {
 			return nil, denied
 		}
 	}
+	if in["payout"] != nil {
+		return nil, denied
+	}
 	rows := []fields{}
 	for _, x := range s.collection("balance") {
 		if in["type"] != nil && x["type"] != in["type"] || in["source"] != nil && x["source"] != in["source"] {
 			continue
-		}
-		if in["payout"] != nil {
-			return nil, denied
 		}
 		rows = append(rows, x)
 	}
@@ -161,35 +172,23 @@ func (s *state) knowledgeRead(p projectData, op string, in fields) (fields, erro
 		out["next_offset"] = nil
 		out["content_sha256"] = digestValue(rows)
 	default:
-		hit := fields{"doc_id": id, "title": p.label(0), "content": p.label(0)}
-		data := fields{}
-		if op == "fetch" {
-			if textField(in, "doc_id") != id {
-				return nil, denied
-			}
-			data = hit
-		} else {
-			q := textField(in, "query")
-			if q == "" {
-				return nil, denied
-			}
-			hits := []fields{}
-			if matches(p.label(0), q) {
-				hits = append(hits, hit)
-			}
-			data["hits"] = hits
-		}
-		out["result"] = fields{"err_code": 0, "data": data}
+		return nil, denied
 	}
 	return out, nil
 }
+
+var driveCondition = regexp.MustCompile(`^(name|mimeType)\s*(=|contains)\s*'([^']+)'$`)
 
 func (s *state) syncResources(p projectData, op string, in fields, c sdk.Connection) (fields, error) {
 	rows := []fields{}
 	key := "value"
 	token := "skip_token"
 	next := "@odata.nextLink"
-	scope := fingerprint(strings.Join([]string{c.TenantID, c.Key, op, p.external, textField(in, "calendar_id"), textField(in, "query")}, "/"))
+	calendar := textField(in, "calendar_id")
+	if calendar == "" {
+		calendar = "primary"
+	}
+	scope := digestValue([]string{c.TenantID, c.Key, s.Pair, op, p.external, calendar, textField(in, "query"), textField(in, "label_id")})
 	if s.Pair == workspace {
 		key = "items"
 		token = "page_token"
@@ -198,11 +197,7 @@ func (s *state) syncResources(p projectData, op string, in fields, c sdk.Connect
 	var watermark string
 	switch op {
 	case "sync_calendar":
-		cal := textField(in, "calendar_id")
-		if cal == "" {
-			cal = "primary"
-		}
-		table := s.Calendars[cal]
+		table := s.Calendars[calendar]
 		for _, k := range slices.Sorted(maps.Keys(table)) {
 			rows = append(rows, fields(table[k]))
 		}
@@ -212,11 +207,19 @@ func (s *state) syncResources(p projectData, op string, in fields, c sdk.Connect
 				if err != nil || in["sync_token"] != nil {
 					return nil, denied
 				}
-				if since.Unix() > s.Clock {
-					rows = []fields{}
+				filtered := []fields{}
+				for _, row := range rows {
+					updated, e := time.Parse(time.RFC3339, textField(row, "updated"))
+					if e != nil {
+						return nil, denied
+					}
+					if !updated.Before(since) {
+						filtered = append(filtered, row)
+					}
 				}
+				rows = filtered
 			}
-			watermark = scope + "." + digestValue(rows)
+			watermark = scope + "." + digestValue(table)
 			rev := s.collection("sync_" + scope)
 			if prev := textField(in, "sync_token"); prev != "" {
 				prior := rev[prev]
@@ -241,8 +244,16 @@ func (s *state) syncResources(p projectData, op string, in fields, c sdk.Connect
 			for id, x := range table {
 				snapshot[id] = digestValue(x)
 			}
-			if len(rev) >= 32 && rev[watermark] == nil {
-				return nil, sdk.PermanentError("development.sync_reset_required", denied)
+			if s.SyncHistory == nil {
+				s.SyncHistory = map[string][]string{}
+			}
+			if rev[watermark] == nil {
+				recent := s.SyncHistory[scope]
+				if len(recent) >= 32 {
+					delete(rev, recent[0])
+					recent = recent[1:]
+				}
+				s.SyncHistory[scope] = append(recent, watermark)
 			}
 			rev[watermark] = snapshot
 		}
@@ -262,20 +273,43 @@ func (s *state) syncResources(p projectData, op string, in fields, c sdk.Connect
 			}
 			m := l.Message.Summary
 			if op == "sync_email_history" {
-				msg := fields{"id": m.ID, "threadId": m.ThreadID}
+				label := "INBOX"
+				if len(m.From) > 0 && m.From[0].Address == "owner@example.invalid" {
+					label = "SENT"
+				}
+				if want := textField(in, "label_id"); want != "" && want != label {
+					continue
+				}
+				msg := fields{"id": m.ID, "threadId": m.ThreadID, "labelIds": []string{label}}
 				rows = append(rows, fields{"id": strconv.Itoa(i + 2), "messagesAdded": []fields{{"message": msg}}, "messages": []fields{msg}})
 			} else {
 				rows = append(rows, fields{"id": m.ID, "subject": m.Subject, "conversationId": m.ThreadID, "sentDateTime": m.SentAt})
 			}
 		}
 	case "sync_contacts":
-		seen := map[string]bool{}
-		for _, l := range s.Mailbox {
-			for _, a := range l.Message.Summary.To {
-				if !seen[a.Address] {
-					rows = append(rows, fields{"id": fingerprint(a.Address), "emailAddresses": []fields{{"address": a.Address}}})
-					seen[a.Address] = true
+		// A sent message is not a contact. Only the authorized record may
+		// supply addresses, including before any messages have been sent.
+		if p.external != "" {
+			seen := map[string]bool{}
+			addresses := []fields{}
+			for _, k := range []string{"contact_email", "email", "recipient"} {
+				value := textField(p.facts.Fields, k)
+				if value == "" || seen[value] {
+					continue
 				}
+				parsed, err := mail.ParseAddress(value)
+				if err != nil || parsed.Address != value {
+					return nil, denied
+				}
+				seen[value] = true
+				addresses = append(addresses, fields{"address": value})
+			}
+			if len(addresses) > 0 {
+				contact := fields{"id": p.external, "emailAddresses": addresses}
+				if name := textField(p.facts.Fields, "contact_name"); name != "" {
+					contact["displayName"] = name
+				}
+				rows = append(rows, contact)
 			}
 		}
 	case "sync_drive_file_refs", "sync_onedrive_file_refs":
@@ -283,26 +317,56 @@ func (s *state) syncResources(p projectData, op string, in fields, c sdk.Connect
 			key = "files"
 		}
 		if p.external != "" {
-			rows = append(rows, fields{"id": p.external, "name": p.label(0), "mimeType": "text/plain", "modifiedTime": stampAt(s.Clock)})
+			name := textField(p.facts.Fields, "file_name")
+			if name == "" {
+				name = p.label(0)
+			}
+			mime := textField(p.facts.Fields, "file_mime_type")
+			if mime == "" {
+				mime = "text/plain"
+			}
+			modified := textField(p.facts.Fields, "file_modified_at")
+			if modified == "" {
+				modified = stampAt(s.Clock)
+			} else if _, err := time.Parse(time.RFC3339, modified); err != nil {
+				return nil, denied
+			}
+			row := fields{"id": p.external, "name": name}
+			if s.Pair == workspace {
+				row["mimeType"], row["modifiedTime"] = mime, modified
+				if q := textField(in, "query"); q != "" && q != "trashed = false" {
+					parts := driveCondition.FindStringSubmatch(q)
+					if len(parts) != 4 || (parts[2] == "contains" && parts[1] != "name") {
+						return nil, denied
+					}
+					value := textField(row, parts[1])
+					if parts[2] == "=" && value != parts[3] || parts[2] == "contains" && !strings.HasPrefix(value, parts[3]) {
+						break
+					}
+				}
+			} else {
+				row["file"], row["lastModifiedDateTime"] = fields{"mimeType": mime}, modified
+			}
+			rows = append(rows, row)
 		}
 	default:
 		return nil, denied
 	}
 	limit := 100
-	if in["limit"] != nil {
+	if in["limit"] != nil && fmt.Sprint(in["limit"]) != "0" {
 		limit = int(minor(in, "limit"))
 		if limit < 1 || limit > 1000 {
 			return nil, denied
 		}
 	}
-	prefix := scope + "." + fingerprint(digestValue(rows)) + "."
+	prefix := digestValue([]any{scope, rows, textField(in, "sync_token"), textField(in, "updated_min"), textField(in, "start_history_id")}) + "."
 	offset := 0
 	if t := textField(in, token); t != "" {
 		if !strings.HasPrefix(t, prefix) {
 			return nil, denied
 		}
 		n, e := strconv.Atoi(strings.TrimPrefix(t, prefix))
-		if e != nil || n < 0 || n >= len(rows) {
+		if e != nil || n <= 0 || n >= len(rows) || strconv.Itoa(n) != strings.TrimPrefix(t, prefix) {
 			return nil, denied
 		}
 		offset = n

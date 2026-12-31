@@ -331,7 +331,11 @@ func (a *provider) callOperation(ctx context.Context, req connector.CallRequest)
 	}
 	payload, ref, err := a.execute(ctx, req, method, path, values)
 	if req.OperationKey == "retrieve_payment_intent" {
+		charge, _ := payload["latest_charge"].(string)
 		payload = projectStripeFields(payload, "id", "status", "amount", "currency")
+		if strings.HasPrefix(charge, "ch_") && len(charge) <= 255 {
+			payload["latest_charge"] = charge
+		}
 	}
 	encoded, encodeErr := json.Marshal(payload)
 	if encodeErr != nil {

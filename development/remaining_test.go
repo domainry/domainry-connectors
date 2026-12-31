@@ -106,3 +106,19 @@ func TestSupplementaryJourneys(t *testing.T) {
 		b.run("update_pickup", fmt.Sprintf(`{"pickup_id":%q,"input":{"orderId":"ord2"}}`, b.flowID("pickup")), true)
 	})
 }
+
+func TestGraphNamedZonesShareOneInstantTimeline(t *testing.T) {
+	b := business{t: t, pair: "microsoft_365/microsoft"}
+	create := func(zone, start, end string, ok bool) {
+		b.run("calendar_event_create", fmt.Sprintf(`{"calendar_id":"primary","notifications":"notify_attendees","event":{"title":"Design review","start":{"date_time":%q,"time_zone":%q},"end":{"date_time":%q,"time_zone":%q},"attendees":[]}}`, start, zone, end, zone), ok)
+	}
+	create("Asia/Shanghai", "2026-04-12T09:30:00+08:00", "2026-04-12T10:45:00+08:00", true)
+	create("UTC", "2026-04-12T01:31:00Z", "2026-04-12T02:00:00Z", false)
+	create("Asia/Shanghai", "2026-04-12T09:30:00Z", "2026-04-12T10:45:00Z", false)
+	create("America/New_York", "2026-11-01T01:30:00-04:00", "2026-11-01T01:30:00-05:00", true)
+	for _, stamp := range []string{"2026-04-12T01:30:00", "2026-04-12T02:45:00", "2026-11-01T05:30:00", "2026-11-01T06:30:00"} {
+		if !strings.Contains(string(b.m.data), stamp) {
+			t.Fatalf("missing UTC boundary %s", stamp)
+		}
+	}
+}

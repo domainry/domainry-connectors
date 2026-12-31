@@ -3,8 +3,10 @@ package development_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	feishucalendar "github.com/domainry/domainry-connectors/providers/appointment_scheduling/feishu_calendar"
 	"net/url"
 	"strings"
 	"testing"
@@ -143,4 +145,66 @@ func TestProjectedSchedulingLink(t *testing.T) {
 	if other := call("second", "list_scheduled_events", "{}", true); !strings.Contains(other, `"collection":[]`) {
 		t.Fatal(other)
 	}
+}
+
+func TestFeishuMeetingOwnershipAndTranscript(t *testing.T) {
+	const project = `{"demo":{"project":{"key":"studio","objects":[{"key":"course","name":"Class","fields":{"title":"text"}}]}}}`
+	m := new(memory)
+	a, e := dev.BindProject(constructors["appointment_scheduling/feishu_calendar"], "", project)(m)
+	if e != nil {
+		t.Fatal(e)
+	}
+	call := func(record, op, payload string, valid bool) string {
+		t.Helper()
+		ctx, err := sdk.WithDevelopmentProjection(t.Context(), sdk.DevelopmentProjection{Action: "course.meet", Object: "course", Record: record, Fields: map[string]any{"title": "Field trip"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := sdk.Connection{ConnectorKey: "appointment_scheduling", ProviderKey: "feishu_calendar", TenantID: "tenant", Key: "demo", Config: map[string]any{"development_profile": "offline-v1"}}
+		for _, o := range a.Descriptor().Operations {
+			if o.Key != op {
+				continue
+			}
+			before := bytes.Clone(m.data)
+			res, err := a.Call(ctx, sdk.CallRequest{Connection: c, ConnectorKey: c.ConnectorKey, ProviderKey: c.ProviderKey, Principal: sdk.Principal{TenantID: c.TenantID}, OperationKey: o.Key, ContractSHA256: o.ContractSHA256, Mode: o.Mode, RequestRef: "lesson", Payload: []byte(payload)})
+			if (err == nil) != valid || err != nil && !bytes.Equal(before, m.data) {
+				t.Fatal(op, record, err)
+			}
+			return string(res.Payload)
+		}
+		t.Fatal(op)
+		return ""
+	}
+	const window = `"start":"2026-01-01T08:00:00Z","end":"2026-01-01T08:55:00Z"`
+	out := call("one", "create_booking", `{`+window+`,"timeZone":"UTC","summary":"Field trip","attendee":{"email":"field@example.invalid"}}`, true)
+	var b struct {
+		ID   string `json:"event_id"`
+		Join string `json:"join_url"`
+	}
+	if json.Unmarshal([]byte(out), &b) != nil || b.ID == "" || b.Join == "" {
+		t.Fatal(out)
+	}
+	number := strings.TrimPrefix(b.Join, "https://capture.invalid/meeting/")
+	query := fmt.Sprintf(`{%s,"calendar_event_id":%q,"meeting_no":%q}`, window, b.ID, number)
+	const op = "fetch_meeting_content"
+	if !strings.Contains(call("one", op, query, true), `"status":"pending"`) {
+		t.Fatal("premature transcript")
+	}
+	if err := a.(changer).ChangeScenario(t.Context(), "demo", []byte(`{"action":"advance","seconds":32100}`)); err != nil {
+		t.Fatal(err)
+	}
+	call("two", op, query, false)
+	call("one", op, strings.Replace(query, "08:55", "08:50", 1), false)
+	call("one", op, strings.Replace(query, b.ID, "other", 1), false)
+	call("one", op, strings.Replace(query, number, "999999999", 1), false)
+	ready := call("one", op, query, true)
+	var v feishucalendar.FetchMeetingContentOutput
+	if json.Unmarshal([]byte(ready), &v) != nil || v.Status != "ready" || v.RecordingStatus != "ready" || v.MinuteTitle != "Field trip" || v.DurationMS != "3300000" || v.TranscriptFormat != "srt" || !v.TimestampPreserved || !v.SpeakerPreserved || !strings.Contains(v.Transcript, v.MinuteTitle) || v.TranscriptSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(v.Transcript))) || v.MinuteToken == "" || v.RecordingID == "" {
+		t.Fatal(ready)
+	}
+	noID := fmt.Sprintf(`{%s,"meeting_no":%q}`, window, number)
+	if call("one", op, noID, true) != ready {
+		t.Fatal("unstable minutes")
+	}
+	call("two", op, noID, false)
 }

@@ -2,11 +2,20 @@ package development
 
 import "strings"
 
+type QueryLimits struct {
+	Filters      []string `json:"filters,omitempty"`
+	Size         []string `json:"size,omitempty"`
+	Maximum      int      `json:"maximum,omitempty"`
+	Continuation string   `json:"continuation"`
+}
+
 // Capability describes execution, not evidence of live service access.
 type Capability struct {
-	Path     string   `json:"path"`
-	Resource string   `json:"resource,omitempty"`
-	Faults   []string `json:"faults,omitempty"`
+	Query     *QueryLimits     `json:"query,omitempty"`
+	Reference *ReferencePolicy `json:"reference,omitempty"`
+	Path      string           `json:"path"`
+	Resource  string           `json:"resource,omitempty"`
+	Faults    []string         `json:"faults,omitempty"`
 }
 type EventCapability struct {
 	Type   string `json:"type"`
@@ -40,6 +49,7 @@ func Describe(pair, op string) Capability {
 		c.Resource = "isolated_connection"
 	case "reference":
 		c.Resource = "exact_sample"
+		c.Reference = referencePolicy(pair)
 	case "project":
 		c.Resource = "authorized_projection"
 	case "stateful":
@@ -69,6 +79,22 @@ func Describe(pair, op string) Capability {
 	}
 	if strings.HasPrefix(op, "sync_") && (pair == workspace || pair == graph) {
 		c.Resource = "change_stream"
+	}
+	switch {
+	case pair == "product_event/posthog" && op == "list_events":
+		c.Query = &QueryLimits{Filters: []string{"after", "before", "distinct_id", "event"}, Size: []string{"limit"}, Maximum: 1000, Continuation: "offset"}
+	case pair == "accounting/quickbooks" && strings.HasPrefix(op, "list_"):
+		c.Query = &QueryLimits{Filters: []string{"changed_since"}, Size: []string{"limit"}, Maximum: 1000, Continuation: "none"}
+	case strings.HasPrefix(pair, "delivery_operations/") && op == "list_delivery_items":
+		c.Query = &QueryLimits{Size: []string{"page_size", "maxResults"}, Maximum: 100, Continuation: "reject_overflow"}
+	case strings.HasPrefix(pair, "help_center/") && (op == "list_articles" || op == "search_articles") && c.Path == "stateful":
+		c.Query = &QueryLimits{Size: []string{"page_size"}, Maximum: 100, Continuation: "reject_overflow"}
+		if op == "search_articles" {
+			c.Query.Filters = []string{"query"}
+		}
+		if pair == "help_center/zendesk_guide" {
+			c.Query.Filters = append(c.Query.Filters, "locale")
+		}
 	}
 	if pair == knowledge {
 		c.Resource = "documents"

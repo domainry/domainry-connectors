@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,19 +24,28 @@ func (w *wire) document(r sdk.HTTPRequest) (sdk.HTTPResponse, error) {
 	docs := w.state.collection("documents")
 	id := u.Query().Get("doc_id")
 	w.observed = true
+	if w.op == "search" || w.op == "fetch" {
+		if u.Path != "/v1/kb/"+w.op || r.Method != "POST" {
+			return sdk.HTTPResponse{}, denied
+		}
+		return w.queryDocuments(r.Body)
+	}
 	if w.op == "document_status" {
 		in, err := readInput(r.Body)
 		if err != nil {
 			return sdk.HTTPResponse{}, err
 		}
 		id = textField(in, "doc_id")
-		if docs[id] == nil {
+		if docs[id] == nil || docs[id]["scope"] != w.project.external {
 			return reply(200, fields{"err_code": 1004})
 		}
-		return reply(200, fields{"err_code": 0, "data": docs[id]})
+		return reply(200, fields{"err_code": 0, "data": fields{"doc_id": id, "status": docs[id]["status"]}})
 	}
 	if id == "" || u.Path != "/v1/kb/kbs/local/documents" {
 		return sdk.HTTPResponse{}, denied
+	}
+	if doc := docs[id]; doc != nil && doc["scope"] != w.project.external {
+		return reply(200, fields{"err_code": 1004})
 	}
 	switch r.Method {
 	case "POST":
@@ -47,7 +57,10 @@ func (w *wire) document(r sdk.HTTPRequest) (sdk.HTTPResponse, error) {
 		if err != nil || n != r.ContentLength || fmt.Sprintf("%x", hash.Sum(nil)) != r.ContentSHA256 {
 			return sdk.HTTPResponse{}, denied
 		}
-		docs[id] = fields{"doc_id": id, "status": "INDEXED"}
+		docs[id] = fields{"doc_id": id, "status": "INDEXED", "scope": w.project.external, "digest": r.ContentSHA256}
+		if w.project.external != "" {
+			w.state.collection("document_sources")[w.project.external] = fields{"uploaded": true}
+		}
 		return reply(202, fields{"err_code": 0, "data": fields{"status": "PENDING", "doc_id": id}})
 	case "DELETE":
 		delete(docs, id)
@@ -64,26 +77,18 @@ func (s *state) books(op string, in fields) (fields, error) {
 	}
 	table := s.collection(kind)
 	if verb == "list" {
-		if in["changed_since"] != nil {
-			since, e := time.Parse(time.RFC3339, textField(in, "changed_since"))
-			if e != nil {
-				return nil, denied
-			}
-			filtered := collection{}
-			for id, row := range table {
-				at, e := time.Parse(time.RFC3339, textField(objectField(row, "MetaData"), "LastUpdatedTime"))
-				if e == nil && at.After(since) {
-					filtered[id] = row
-				}
-			}
-			table = filtered
+		rows := []fields{}
+		for _, key := range slices.Sorted(maps.Keys(table)) {
+			rows = append(rows, table[key])
 		}
-		page, err := table.page(in)
-		if err != nil {
-			return nil, err
-		}
-		return fields{"QueryResponse": fields{kind: page, "startPosition": 1, "maxResults": len(page)}}, nil
+		return bookList(kind, rows, in)
 	}
+	if in["Balance"] != nil || in["UnappliedAmt"] != nil || in["MetaData"] != nil {
+		return nil, denied
+	}
+	// Advance a single deterministic accounting clock for CDC, including any
+	// invoices affected by a payment. Failed scenarios never commit this tick.
+	s.Clock++
 	if verb == "update" {
 		id := textField(in, "Id")
 		row := table[id]
@@ -94,7 +99,17 @@ func (s *state) books(op string, in fields) (fields, error) {
 		if err != nil {
 			return nil, denied
 		}
-		maps.Copy(row, in)
+		updated := maps.Clone(row)
+		maps.Copy(updated, in)
+		if kind == "Invoice" {
+			if err := prepareInvoice(updated, row); err != nil {
+				return nil, err
+			}
+		} else if textField(updated, "DisplayName") == "" {
+			return nil, denied
+		}
+		table[id] = updated
+		row = updated
 		row["MetaData"] = fields{"LastUpdatedTime": stampAt(s.Clock)}
 		row["SyncToken"] = strconv.Itoa(token + 1)
 		return fields{kind: row}, nil
@@ -112,15 +127,11 @@ func (s *state) books(op string, in fields) (fields, error) {
 			return nil, denied
 		}
 		if kind == "Invoice" {
-			lines, _ := in["Line"].([]any)
-			if len(lines) == 0 {
-				return nil, denied
+			if e := prepareInvoice(in, nil); e != nil {
+				return nil, e
 			}
-		} else {
-			amount, err := strconv.ParseFloat(fmt.Sprint(in["TotalAmt"]), 64)
-			if err != nil || !(amount > 0) || amount > 1e12 {
-				return nil, denied
-			}
+		} else if e := s.applyReceipt(in); e != nil {
+			return nil, e
 		}
 	}
 	s.Sequence++
@@ -147,7 +158,14 @@ func (s *state) product(op string, in fields) (fields, error) {
 		events[id] = in
 		return fields{"status": 1}, nil
 	}
-	selected := collection{}
+	limit, offset := num(in, "limit", 0), num(in, "offset", 0)
+	if limit < 0 || limit > 1000 || offset < 0 {
+		return nil, denied
+	}
+	if limit == 0 {
+		limit = 100
+	}
+	selected := []fields{}
 	bounds := map[string]time.Time{}
 	for _, k := range []string{"after", "before"} {
 		if in[k] != nil {
@@ -158,7 +176,7 @@ func (s *state) product(op string, in fields) (fields, error) {
 			bounds[k] = t
 		}
 	}
-	for id, e := range events {
+	for _, e := range events {
 		at, err := time.Parse(time.RFC3339, textField(e, "timestamp"))
 		if err != nil || in["after"] != nil && !at.After(bounds["after"]) || in["before"] != nil && !at.Before(bounds["before"]) {
 			continue
@@ -166,20 +184,40 @@ func (s *state) product(op string, in fields) (fields, error) {
 		if in["event"] != nil && in["event"] != e["event"] || in["distinct_id"] != nil && in["distinct_id"] != e["distinct_id"] {
 			continue
 		}
-		selected[id] = e
+		selected = append(selected, e)
 	}
-	rows, err := selected.page(in)
-	return fields{"results": rows, "next": nil}, err
+	// Filter before slicing. Keep the order stable even when timestamps coincide.
+	slices.SortFunc(selected, func(a, b fields) int {
+		x, _ := time.Parse(time.RFC3339, textField(a, "timestamp"))
+		y, _ := time.Parse(time.RFC3339, textField(b, "timestamp"))
+		if !x.Equal(y) {
+			return y.Compare(x)
+		}
+		return strings.Compare(textField(b, "id"), textField(a, "id"))
+	})
+	offset = min(offset, len(selected))
+	end := min(len(selected), offset+limit)
+	result := fields{"results": selected[offset:end], "next": nil}
+	if end < len(selected) {
+		query := url.Values{"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(end)}}
+		for _, key := range []string{"before", "after", "event", "distinct_id"} {
+			if v := textField(in, key); v != "" {
+				query.Set(key, v)
+			}
+		}
+		result["next"] = "https://capture.invalid/events/?" + query.Encode()
+	}
+	return result, nil
 }
-func (s *state) review(op string, in fields) (fields, error) {
-	reviews := s.collection("reviews")
+func (reviews collection) review(op string, in fields, now int64) (fields, error) {
+
 	if op == "reply_review" {
 		id := textField(in, "review_id")
 		text := textField(in, "reply_text")
 		if reviews[id] == nil || text == "" {
 			return nil, denied
 		}
-		result := fields{"replyText": text, "lastEdited": fields{"seconds": strconv.FormatInt(s.Clock, 10), "nanos": 0}}
+		result := fields{"replyText": text, "lastEdited": fields{"seconds": strconv.FormatInt(now, 10), "nanos": 0}}
 		comments, _ := reviews[id]["comments"].([]any)
 		reviews[id]["comments"] = append(comments, fields{"developerComment": fields{"text": text, "lastModified": result["lastEdited"]}})
 		return fields{"result": result}, nil

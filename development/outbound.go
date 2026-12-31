@@ -38,7 +38,7 @@ func fingerprint(value string) string {
 	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(value)))[:16]
 }
-func validEntry(raw []byte) (string, error) {
+func validEntry(raw []byte, pair string) (string, error) {
 	var in struct {
 		Batch    string `json:"batch_key"`
 		Key      string `json:"entry_key"`
@@ -56,6 +56,9 @@ func validEntry(raw []byte) (string, error) {
 	}
 	e := journal.Entry{BatchKey: in.Batch, EntryKey: in.Key, TransactionDate: in.Date, Currency: in.Currency}
 	for _, l := range in.Lines {
+		if pair == "accounting/quickbooks" && (!chartContains("Account", l.Account) || !chartContains("TaxCode", l.Tax)) {
+			return "", denied
+		}
 		e.Lines = append(e.Lines, journal.Line{Side: l.Side, Amount: l.Amount, AccountID: l.Account, TaxCode: l.Tax})
 	}
 	_, err := journal.Validate(e)
@@ -77,11 +80,11 @@ func (w *wire) outbound(r sdk.CallRequest) (sdk.CallResult, error) {
 		body = get("text")
 	}
 	n := len(r.Payload)
-	id := fmt.Sprintf("dev_%s_%d", w.state.Namespace, w.state.Sequence+1)
+	id := fmt.Sprintf("dev_%s_%d", w.state.Namespace, w.captureSequence())
 	var receipt any
 	switch w.state.Pair {
 	case "accounting/quickbooks", "accounting/freee", "accounting/money_forward":
-		key, err := validEntry(r.Payload)
+		key, err := validEntry(r.Payload, w.state.Pair)
 		if err != nil {
 			return empty, err
 		}
@@ -115,7 +118,7 @@ func (w *wire) outbound(r sdk.CallRequest) (sdk.CallResult, error) {
 		if get("event_id") == "" || len(metrics) == 0 {
 			return empty, denied
 		}
-		receipt = map[string]any{"accepted": true, "packet_id": w.state.Sequence%65535 + 1}
+		receipt = map[string]any{"accepted": true, "packet_id": (w.captureSequence()-1)%65535 + 1}
 		if w.state.Pair == "iot_telemetry/datadog_metrics" {
 			for _, v := range metrics {
 				if _, ok := v.(float64); !ok {

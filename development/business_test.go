@@ -2,6 +2,7 @@ package development_test
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	sdk "github.com/domainry/domainry-connector-sdk"
 	dev "github.com/domainry/domainry-connectors/development"
@@ -84,5 +85,68 @@ func TestKnowledge(t *testing.T) {
 	call("delete_document", "", true)
 	if !strings.Contains(call("document_status", "", true), `"exists":false`) {
 		t.Fatal("document survived deletion")
+	}
+}
+
+func TestBookSettlementAndReplay(t *testing.T) {
+	b := business{t: t, pair: "accounting/quickbooks"}
+	b.run("create_customer", `{"DisplayName":"North"}`, true)
+	b.run("create_customer", `{"DisplayName":"South"}`, true)
+	b.run("create_invoice", `{"CustomerRef":{"value":"1"},"Line":[{"Amount":10.01},{"Amount":0.09}]}`, true)
+	b.run("create_invoice", `{"CustomerRef":{"value":"1"},"Line":[{"Amount":0.001}]}`, false)
+	call := func(customer, amount string, ok bool) {
+		t.Helper()
+		b.run("create_payment", fmt.Sprintf(`{"CustomerRef":{"value":%q},"TotalAmt":%s,"Line":[{"Amount":%s,"LinkedTxn":[{"TxnId":"3","TxnType":"Invoice"}]}]}`, customer, amount, amount), ok)
+	}
+	call("2", "2.55", false)
+	call("1", "2.55", true)
+	check := func(want float64, version string) {
+		t.Helper()
+		out := b.run("list_invoices", `{"limit":1000}`, true)
+		var data struct {
+			QueryResponse struct {
+				Invoice []struct {
+					Balance, TotalAmt float64
+					SyncToken         string
+				}
+			}
+		}
+		if json.Unmarshal([]byte(out), &data) != nil || len(data.QueryResponse.Invoice) != 1 {
+			t.Fatal(out)
+		}
+		x := data.QueryResponse.Invoice[0]
+		if x.TotalAmt != 10.1 || x.Balance != want || x.SyncToken != version {
+			t.Fatal(out)
+		}
+	}
+	check(7.55, "1")
+	call("1", "7.56", false)
+	b.run("update_invoice", `{"Id":"3","SyncToken":"0","PrivateNote":"stale"}`, false)
+	b.run("update_invoice", `{"Id":"3","SyncToken":"1","Line":[{"Amount":2}]}`, false)
+	b.run("create_payment", `{"CustomerRef":{"value":"1"},"TotalAmt":3,"Line":[{"Amount":1,"LinkedTxn":[{"TxnId":"3","TxnType":"Invoice"}]},{"Amount":2,"LinkedTxn":[{"TxnId":"9","TxnType":"Invoice"}]}]}`, false)
+	check(7.55, "1")
+	const query = `{"entities":"Invoice,Payment","changed_since":"2026-01-01T00:00:03Z"}`
+	delta := b.run("cdc_sync", query, true)
+	if delta != b.run("cdc_sync", query, true) || !strings.Contains(delta, "7.55") {
+		t.Fatal(delta)
+	}
+	call("1", "7.55", true)
+	check(0, "2")
+	call("1", "0.01", false)
+	if !strings.Contains(b.run("list_invoices", `{"changed_since":"2026-01-01T00:00:05Z"}`, true), "10.1") {
+		t.Fatal("inclusive cutoff lost invoice")
+	}
+	if strings.Contains(b.run("list_accounts", `{"limit":1}`, true), "Receivables") {
+		t.Fatal("limit ignored")
+	}
+	b.run("list_tax_codes", `{"limit":1001}`, false)
+	const entry = `{"batch_key":"b","entry_key":"sale","transaction_date":"2026-01-01","currency":"JPY","lines":[{"side":"debit","account_id":"101","tax_code":"2","amount":250},{"side":"credit","account_id":"102","tax_code":"2","amount":250}]}`
+	b.run("create_journal_entry", strings.Replace(entry, "101", "999", 1), false)
+	b.run("create_journal_entry", entry, true)
+	reversal := strings.NewReplacer("sale", "reversal", "101", "102", "102", "101").Replace(entry)
+	b.run("create_journal_entry", reversal, false)
+	build := constructors[b.pair]
+	if _, err := b.m.callWithRef(t, build, dev.Bind(build), "create_journal_entry", reversal, "reversal"); err != nil {
+		t.Fatal(err)
 	}
 }

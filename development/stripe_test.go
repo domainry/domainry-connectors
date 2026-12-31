@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -116,4 +117,57 @@ func TestStripeCycle(t *testing.T) {
 	if fmt.Sprint(types) != "[payment_intent.payment_failed payment_intent.succeeded checkout.session.completed refund.created charge.refunded customer.subscription.created invoice.paid customer.subscription.updated invoice.payment_failed customer.subscription.updated invoice.paid customer.subscription.updated customer.subscription.deleted]" {
 		t.Fatal(types)
 	}
+}
+
+func TestChargeBalanceSourceAndPartialRefund(t *testing.T) {
+	b := business{t: t, pair: "payment/stripe"}
+	type row struct {
+		ID, Source, Type, Currency string
+		Amount, Net, Fee           int
+	}
+	read := func(req string) []row {
+		var page struct{ Data []row }
+		if err := json.Unmarshal([]byte(b.run("list_balance_transactions", req, true)), &page); err != nil {
+			t.Fatal(err)
+		}
+		return page.Data
+	}
+	var pi struct {
+		ID     string
+		Latest string `json:"latest_charge"`
+	}
+	if err := json.Unmarshal([]byte(b.run("create_payment_intent", `{"amount":32675,"currency":"usd"}`, true)), &pi); err != nil || pi.ID == "" {
+		t.Fatal(err)
+	}
+	if len(read("{}")) != 0 {
+		t.Fatal("unpaid intent posted")
+	}
+	b.change("succeed", pi.ID, true)
+	b.change("succeed", pi.ID, false)
+	ref := fmt.Sprintf(`{"payment_intent":%q}`, pi.ID)
+	if err := json.Unmarshal([]byte(b.run("retrieve_payment_intent", ref, true)), &pi); err != nil || !strings.HasPrefix(pi.Latest, "ch_") {
+		t.Fatal(err, pi)
+	}
+	if len(read(fmt.Sprintf(`{"source":%q}`, pi.ID))) != 0 {
+		t.Fatal("intent exposed as charge")
+	}
+	paid := read(fmt.Sprintf(`{"source":%q,"type":"charge"}`, pi.Latest))
+	if len(paid) != 1 || paid[0].Source != pi.Latest || paid[0].Amount != 32675 || paid[0].Currency != "usd" || paid[0].Net != paid[0].Amount-paid[0].Fee {
+		t.Fatal(paid)
+	}
+	var refund struct{ ID, Charge string }
+	if err := json.Unmarshal([]byte(b.run("create_refund", fmt.Sprintf(`{"payment_intent":%q,"amount":125}`, pi.ID), true)), &refund); err != nil || refund.Charge != pi.Latest {
+		t.Fatal(err, refund)
+	}
+	b.run("create_refund", fmt.Sprintf(`{"payment_intent":%q,"amount":32675}`, pi.ID), false)
+	all := read("{}")
+	if len(all) != 2 || all[0].Net+all[1].Net != 32550 {
+		t.Fatal(all)
+	}
+	first := read(`{"limit":1}`)
+	rest := read(fmt.Sprintf(`{"starting_after":%q}`, first[0].ID))
+	if len(rest) != 1 || first[0].ID == rest[0].ID {
+		t.Fatal(first, rest)
+	}
+	b.run("list_balance_transactions", `{"starting_after":"missing"}`, false)
 }

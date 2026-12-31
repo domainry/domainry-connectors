@@ -3,6 +3,8 @@ package development_test
 import (
 	"encoding/json"
 	"fmt"
+	sdk "github.com/domainry/domainry-connector-sdk"
+	dev "github.com/domainry/domainry-connectors/development"
 	"strings"
 	"testing"
 )
@@ -119,4 +121,112 @@ func TestLifecycle(t *testing.T) {
 	b.run("update_fulfillment_tracking", update, true)
 	b.run("cancel_fulfillment", fmt.Sprintf(`{"fulfillment_id":%q}`, id), true)
 	b.run("update_fulfillment_tracking", update, false)
+}
+
+func TestWalletExpiryAndLateCallbacks(t *testing.T) {
+	for _, pair := range []string{"payment/alipay", "payment/wechat_pay"} {
+		t.Run(pair, func(t *testing.T) {
+			b := business{pair: pair, t: t}
+			const order = `{"merchant_order_no":"A","subject":"deposit","amount_minor":1990,"expires_at":"2026-01-01T08:01:00+08:00"}`
+			b.run("create_native_payment_order", strings.Replace(order, "08:01", "08:00", 1), false)
+			b.run("create_native_payment_order", order, true)
+			b.run("create_native_payment_order", strings.Replace(order, `"A"`, `"B"`, 1), true)
+			b.seed(`{"action":"advance","seconds":59}`)
+			b.change("succeed", "A", true)
+			b.seed(`{"action":"advance","seconds":1}`)
+			b.change("succeed", "B", false)
+			if !strings.Contains(b.run("query_payment_order", `{"merchant_order_no":"B"}`, true), "closed") {
+				t.Fatal("expiry lost")
+			}
+			if !strings.Contains(b.run("query_payment_order", `{"merchant_order_no":"A"}`, true), "success") {
+				t.Fatal("settled order expired")
+			}
+			const refund = `{"merchant_order_no":"A","merchant_refund_no":"R1","refund_amount_minor":1000,"total_amount_minor":1990}`
+			b.run("create_payment_refund", refund, true)
+			b.run("create_payment_refund", refund, false)
+			b.run("create_payment_refund", strings.NewReplacer("R1", "R2", "1000", "991").Replace(refund), false)
+			b.run("create_payment_refund", strings.NewReplacer("R1", "R2", "1000", "990").Replace(refund), true)
+			b.run("create_payment_refund", strings.NewReplacer("R1", "R3", "1000", "1").Replace(refund), false)
+			var state struct{ Events []struct{ ID string } }
+			if json.Unmarshal(b.m.data, &state) != nil || len(state.Events) != 1 {
+				t.Fatal("duplicate or missing successful payment event")
+			}
+		})
+	}
+}
+
+func TestOwnedTransitions(t *testing.T) {
+	for _, pair := range []string{"esign/docusign", "esign/adobe_sign", "esign/fadada", "esign/signnow", "kyc_risk/persona", "app_review/google_play_console"} {
+		t.Run(pair, func(t *testing.T) {
+			b := business{t: t, pair: pair}
+			a, e := dev.BindProject(constructors[pair], "", academy)(&b.m)
+			if e != nil {
+				t.Fatal(e)
+			}
+			call := func(record, op, payload string, ok bool) string {
+				t.Helper()
+				ctx, e := sdk.WithDevelopmentProjection(t.Context(), sdk.DevelopmentProjection{Object: "course", Record: record, Action: "course.approve", Fields: map[string]any{"title": record}})
+				if e != nil {
+					t.Fatal(e)
+				}
+				for _, o := range a.Descriptor().Operations {
+					if o.Key != op {
+						continue
+					}
+					c := sdk.Connection{Key: "demo", TenantID: "t", ConnectorKey: o.ConnectorKey, ProviderKey: o.ProviderKey, Config: map[string]any{"development_profile": "offline-v1"}}
+					before := string(b.m.data)
+					out, e := a.Call(ctx, sdk.CallRequest{Connection: c, Principal: sdk.Principal{TenantID: "t"}, ConnectorKey: o.ConnectorKey, ProviderKey: o.ProviderKey, OperationKey: op, ContractSHA256: o.ContractSHA256, Mode: o.Mode, RequestRef: record + "-" + op, Payload: []byte(payload)})
+					if (e == nil) != ok || (!ok && before != string(b.m.data)) {
+						t.Fatal(op, record, e, string(out.Payload))
+					}
+					return string(out.Payload)
+				}
+				t.Fatal(op)
+				return ""
+			}
+			switch pair {
+			case "app_review/google_play_console":
+				var v struct{ Reviews []struct{ ReviewID string } }
+				if json.Unmarshal([]byte(call("north", "list_reviews", "{}", true)), &v) != nil || len(v.Reviews) != 1 || v.Reviews[0].ReviewID == "" {
+					t.Fatal(v)
+				}
+				reply := fmt.Sprintf(`{"review_id":%q,"reply_text":"appreciated"}`, v.Reviews[0].ReviewID)
+				call("south", "list_reviews", "{}", true)
+				call("south", "reply_review", reply, false)
+				call("north", "reply_review", reply, true)
+				if strings.Contains(call("south", "list_reviews", "{}", true), "appreciated") || !strings.Contains(call("north", "list_reviews", "{}", true), "appreciated") {
+					t.Fatal("crossed reviews")
+				}
+			case "kyc_risk/persona":
+				call("north", "create_inquiry", `{"reference-id":"application"}`, true)
+				id := b.flowID("inquiry")
+				query := fmt.Sprintf(`{"inquiry_id":%q}`, id)
+				call("south", "get_inquiry", query, false)
+				b.change("succeed", id, true)
+				b.change("fail", id, false)
+				if !strings.Contains(call("north", "get_inquiry", query, true), "approved") {
+					t.Fatal("wrong decision")
+				}
+			default:
+				id := "contract"
+				if pair != "esign/signnow" {
+					call("north", "create_envelope", `{"input":{"emailSubject":"agreement"}}`, true)
+					id = b.flowID("envelope")
+				}
+				query := fmt.Sprintf(`{"envelope_id":%q}`, id)
+				send := query
+				if pair == "esign/signnow" {
+					send = fmt.Sprintf(`{"envelope_id":%q,"input":{"returnUrl":"https://app.invalid"}}`, id)
+				}
+				call("north", "send_envelope", send, true)
+				call("south", "get_envelope", query, false)
+				b.change("fail", id, true)
+				b.change("succeed", id, false)
+				out := call("north", "get_envelope", query, true)
+				if !strings.Contains(out, "declined") && !strings.Contains(out, "CANCELLED") {
+					t.Fatal(out)
+				}
+			}
+		})
+	}
 }

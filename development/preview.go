@@ -57,7 +57,7 @@ func (s *state) resources() []fields {
 				if p.Status != "active" || s.Clock >= p.PeriodEnd {
 					actions = append(actions, "succeed", "fail")
 				}
-			case "payout.pending", "dispute.under_review":
+			case "account.onboarding", "payout.pending", "dispute.under_review":
 				actions = []string{"succeed", "fail"}
 			}
 			add(k, p.Object, p.Status, p.Currency, max(p.Amount, p.Total, p.DueAmount), actions...)

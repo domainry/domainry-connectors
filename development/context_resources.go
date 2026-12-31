@@ -1,6 +1,7 @@
 package development
 
 import (
+	"crypto/sha256"
 	"fmt"
 	sdk "github.com/domainry/domainry-connector-sdk"
 	"maps"
@@ -23,6 +24,7 @@ var contextual = map[string][]string{
 	stripe:                          {"list_balance_transactions"}, "whatsapp/meta_cloud_api": {"list_templates"},
 	"lead_source/tally": {}, "website_form/tally": {},
 	"app_review/google_play_console": {"list_reviews"},
+	"esign/docusign":                 {}, "esign/signnow": {}, "esign/fadada": {}, "esign/adobe_sign": {}, "kyc_risk/persona": {},
 }
 
 func init() {
@@ -79,16 +81,41 @@ func (s *state) contextRead(p projectData, r sdk.CallRequest) (fields, error) {
 	case "list_event_types":
 		return p.eventTypes(s.Pair, id, in)
 	case "fetch_meeting_content":
-		b, ok := s.Slots[textField(in, "calendar_event_id")]
+		event, number := textField(in, "calendar_event_id"), textField(in, "meeting_no")
 		start, e1 := time.Parse(time.RFC3339, textField(in, "start"))
 		end, e2 := time.Parse(time.RFC3339, textField(in, "end"))
-		if !ok || b.Cancelled || e1 != nil || e2 != nil || !b.Start.Equal(start) || !b.End.Equal(end) || textField(in, "meeting_no") != b.Meeting {
+		if number == "" || e1 != nil || e2 != nil || !end.After(start) || end.Sub(start) > 7*24*time.Hour {
 			return nil, denied
 		}
-		if end.Unix() > s.Clock {
-			return fields{"status": "pending", "recording_status": "pending"}, nil
+		// Calendar event ID is optional. Match a single booking within this record.
+		var match slot
+		for _, b := range s.Slots {
+			if b.Cancelled || b.Owner != p.external || b.Meeting != number || event != "" && b.ID != event || !b.Start.Equal(start) || !b.End.Equal(end) {
+				continue
+			}
+			if match.ID != "" {
+				return nil, denied
+			}
+			match = b
 		}
-		return fields{"status": "ready", "recording_status": "ready", "meeting_id": b.Meeting, "minute_title": b.Title, "duration_ms": fmt.Sprint(end.Sub(start).Milliseconds()), "transcript": b.Title, "transcript_format": "text"}, nil
+		if match.ID == "" {
+			return nil, denied
+		}
+		pending := fields{"status": "pending", "recording_status": "pending", "speaker_preserved": false, "timestamp_preserved": false}
+		if end.After(time.Unix(s.Clock, 0)) {
+			return pending, nil
+		}
+		transcript := "1\n00:00:00,000 --> 00:00:01,000\nHost: " + strings.Join(strings.Fields(match.Title), " ") + "\n"
+		token := "minute_" + number
+		return fields{
+			"status": "ready", "recording_status": "ready", "meeting_id": number,
+			"recording_id": "rec_" + number, "minute_token": token,
+			"minute_url": "https://capture.invalid/minutes/" + token, "note_id": "note_" + number,
+			"minute_title": match.Title, "duration_ms": fmt.Sprint(end.Sub(start).Milliseconds()),
+			"transcript": transcript, "transcript_format": "srt",
+			"transcript_sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(transcript))),
+			"speaker_preserved": true, "timestamp_preserved": true,
+		}, nil
 	case "list_templates":
 		return p.listTemplates(in, id)
 	case "list_accounts", "list_tax_codes", "cdc_sync":
@@ -100,12 +127,20 @@ func (s *state) contextRead(p projectData, r sdk.CallRequest) (fields, error) {
 	case "list_fulfillment_orders":
 		return s.fulfillmentOrder(p, in)
 	case "list_reviews":
+		if p.external != "" {
+			reviews := s.collection("reviews@" + p.external)
+			id := "review_" + p.external
+			if reviews[id] == nil {
+				reviews[id] = fields{"reviewId": id, "comments": []any{fields{"userComment": fields{"text": p.label(0), "starRating": 4, "lastModified": fields{"seconds": fmt.Sprint(s.Clock)}}}}}
+			}
+			return reviews.review(op, in, s.Clock)
+		}
 		if len(s.collection("reviews")) == 0 {
 			id := s.id("review")
 			s.collection("reviews")[id] = fields{"reviewId": id, "comments": []any{fields{"userComment": fields{"text": p.label(0), "starRating": 4, "lastModified": fields{"seconds": fmt.Sprint(s.Clock)}}}}}
 		}
-		return s.review(op, in)
-	case "search", "fetch", "analysis_table_catalog", "analysis_table_read":
+		return s.collection("reviews").review(op, in, s.Clock)
+	case "analysis_table_catalog", "analysis_table_read":
 		return s.knowledgeRead(p, op, in)
 	default:
 		return s.syncResources(p, op, in, r.Connection)
@@ -114,6 +149,16 @@ func (s *state) contextRead(p projectData, r sdk.CallRequest) (fields, error) {
 
 // Parent-bound records have separate namespaces even if native identifiers coincide.
 func (s *state) scopedRecords(p projectData, r sdk.CallRequest) (any, error) {
+	if r.ConnectorKey == "esign" || r.ConnectorKey == "kyc_risk" {
+		return s.executeScopedFlow(r, p.external)
+	}
+	if r.ConnectorKey == "app_review" && p.external != "" {
+		in, err := readInput(r.Payload)
+		if err != nil {
+			return nil, err
+		}
+		return s.collection("reviews@"+p.external).review(r.OperationKey, in, s.Clock)
+	}
 	if s.Pair == "logistics/shopify_fulfillment" && p.OrderSource != "" {
 		return s.shipment(p, r)
 	}
@@ -163,17 +208,7 @@ func (s *state) finance(p projectData, op string, in fields) (fields, error) {
 		if op == "list_tax_codes" {
 			kind = "TaxCode"
 		}
-		rows := []fields{{"Id": fingerprint(s.Namespace + kind), "Name": p.Objects[0].Name + " " + kind, "Active": true}}
-		if raw := textField(in, "changed_since"); raw != "" {
-			at, e := time.Parse(time.RFC3339, raw)
-			if e != nil {
-				return nil, denied
-			}
-			if at.Unix() > projectEpoch {
-				rows = nil
-			}
-		}
-		return fields{"QueryResponse": fields{kind: rows, "startPosition": 1, "maxResults": len(rows)}}, nil
+		return bookList(kind, chart[kind], in)
 	}
 	since, e := time.Parse(time.RFC3339, textField(in, "changed_since"))
 	if e != nil {

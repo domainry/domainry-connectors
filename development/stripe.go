@@ -30,6 +30,8 @@ type price struct {
 	Recurring bool   `json:"recurring"`
 }
 type payment struct {
+	LatestCharge  string `json:"latest_charge,omitempty"`
+	Charge        string `json:"charge,omitempty"`
 	Name          string `json:"name,omitempty"`
 	Email         string `json:"email,omitempty"`
 	Invoice       string `json:"invoice,omitempty"`
@@ -195,8 +197,9 @@ func (s *state) stripeOperation(op string, path []string, f url.Values) (any, er
 		pi.Refunded += n
 		p = s.newPayment("re", "refund", "succeeded")
 		p.PaymentIntent, p.Amount, p.Currency = pi.ID, n, pi.Currency
+		p.Charge = pi.LatestCharge
 		s.emit("refund.created", p)
-		s.emit("charge.refunded", map[string]any{"object": "charge", "id": "ch_" + pi.ID, "amount": pi.Amount, "amount_refunded": pi.Refunded, "currency": pi.Currency, "payment_intent": pi.ID, "refunded": pi.Received == pi.Refunded})
+		s.emit("charge.refunded", map[string]any{"object": "charge", "id": pi.LatestCharge, "amount": pi.Amount, "amount_refunded": pi.Refunded, "currency": pi.Currency, "payment_intent": pi.ID, "refunded": pi.Received == pi.Refunded})
 		return p, nil
 	case "list_refunds":
 		if f.Has("charge") || f.Has("starting_after") || f.Has("ending_before") {
@@ -255,6 +258,15 @@ func (s *state) subscribe(customer, k string, n int64, currency string) *payment
 
 func (s *state) transition(p *payment, action string) error {
 	switch p.Object {
+	case "account":
+		if p.Status != "onboarding" || (action != "succeed" && action != "fail") {
+			return denied
+		}
+		p.Status = "enabled"
+		if action == "fail" {
+			p.Status = "rejected"
+		}
+		return nil
 	case "payout", "dispute":
 		if action != "succeed" && action != "fail" {
 			return denied
@@ -285,6 +297,7 @@ func (s *state) transition(p *payment, action string) error {
 			}
 			d := s.newPayment("dp", "dispute", "needs_response")
 			d.PaymentIntent = p.ID
+			d.Charge = p.LatestCharge
 			d.Amount = p.Received
 			d.Currency = p.Currency
 			s.emit("charge.dispute.created", d)

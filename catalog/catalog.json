@@ -4310,7 +4310,7 @@
       "import_path": "github.com/domainry/domainry-connectors/providers/payment/stripe",
       "package_name": "stripe",
       "constructor": "New",
-      "descriptor_sha256": "e1b0d5422cc4bbbf559357fa82c8743fc33160779409dc6ae1e1ba876d77ddac",
+      "descriptor_sha256": "3a9a5e58b9be23660f523935175a4080997d105727ed6cb78cfdd7a964dcdff9",
       "verification": {
         "contract_version": "domainry-provider-verification-v1",
         "profile": "payment_stripe_deterministic_v1",
@@ -4462,7 +4462,7 @@
         {
           "key": "retrieve_payment_intent",
           "mode": "call",
-          "contract_sha256": "4beb8120d056009700e5b51d618ce1d1f6bc0dd65b0e24055fe561552a3576ec"
+          "contract_sha256": "5f56323107fb6aa4b7b7a4b2ea7d841a14c95d2118cf687811262234dafabb08"
         },
         {
           "key": "test_connection",

@@ -576,7 +576,7 @@
       "provider_key": "stripe",
       "key": "retrieve_payment_intent",
       "mode": "call",
-      "contract_sha256": "4beb8120d056009700e5b51d618ce1d1f6bc0dd65b0e24055fe561552a3576ec",
+      "contract_sha256": "5f56323107fb6aa4b7b7a4b2ea7d841a14c95d2118cf687811262234dafabb08",
       "reliability": {
         "effect": "read",
         "idempotency": {

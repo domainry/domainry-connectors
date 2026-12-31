@@ -3,6 +3,7 @@ package development
 import (
 	"fmt"
 	sdk "github.com/domainry/domainry-connector-sdk"
+	"github.com/domainry/domainry-connectors/internal/shopify"
 	"math"
 	"strconv"
 	"strings"
@@ -86,8 +87,8 @@ func (p projectData) quantity() int64 {
 	return n
 }
 func (s *state) fulfillmentOrder(p projectData, in fields) (fields, error) {
-	order := textField(in, "order_id")
-	if p.order == "" || order != "gid://shopify/Order/"+p.order || p.quantity() < 1 {
+	order := shopify.GID("Order", textField(in, "order_id"))
+	if p.external == "" || textField(in, "cursor") != "" || p.order == "" || order != "gid://shopify/Order/"+p.order || p.quantity() < 1 {
 		return nil, denied
 	}
 	id := "gid://shopify/FulfillmentOrder/" + p.external
@@ -107,7 +108,7 @@ func (s *state) fulfillmentOrder(p projectData, in fields) (fields, error) {
 	}
 	row := fields{"id": id, "status": status, "lineItems": fields{"nodes": []fields{{"id": line, "totalQuantity": p.quantity(), "remainingQuantity": left}}}}
 	s.collection("remaining")[id] = fields{"quantity": left, "line": line}
-	return fields{"data": fields{"order": fields{"id": order, "fulfillmentOrders": fields{"nodes": []fields{row}}}}}, nil
+	return fields{"data": fields{"order": fields{"id": order, "fulfillmentOrders": fields{"nodes": []fields{row}, "pageInfo": fields{"hasNextPage": false, "endCursor": nil}}}}}, nil
 }
 
 func (s *state) shipment(p projectData, r sdk.CallRequest) (any, error) {
@@ -116,11 +117,11 @@ func (s *state) shipment(p projectData, r sdk.CallRequest) (any, error) {
 		return nil, e
 	}
 	id := "gid://shopify/FulfillmentOrder/" + p.external
-	if p.order == "" {
+	if p.order == "" || p.external == "" {
 		return nil, denied
 	}
 	if r.OperationKey != "create_fulfillment" {
-		f := s.Flows[textField(in, "fulfillment_id")]
+		f := s.Flows[shopify.GID("Fulfillment", textField(in, "fulfillment_id"))]
 		if f == nil || f.Parent != id {
 			return nil, denied
 		}

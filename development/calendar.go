@@ -165,6 +165,7 @@ func (w *wire) googleRequest(r sdk.HTTPRequest) (sdk.HTTPResponse, error) {
 	}
 	body["id"], body["kind"], body["status"] = id, "calendar#event", "confirmed"
 	body["htmlLink"] = origin + "/events/" + url.PathEscape(id)
+	body["updated"] = stampAt(s.Clock)
 	body["etag"] = fmt.Sprintf("%q", s.id("revision"))
 	body["organizer"] = entry{"self": true, "email": "owner@example.invalid"}
 	if body["conferenceData"] != nil {

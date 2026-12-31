@@ -13,6 +13,7 @@ import (
 
 // Project metadata contains no records, credentials, example prompts or environment values.
 type projectData struct {
+	FormKeys    map[string]string `json:"form_keys,omitempty"`
 	facts       sdk.DevelopmentProjection
 	external    string
 	order       string
@@ -31,6 +32,8 @@ type projectObject struct {
 	Fields map[string]string `json:"fields"`
 }
 
+var formKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
 var identifier = regexp.MustCompile("^[a-z][a-z0-9_]{0,62}$")
 
 func (p *projectData) valid() bool {
@@ -39,6 +42,18 @@ func (p *projectData) valid() bool {
 	}
 	if p.Key == "" || len(p.Key) > 128 || len(p.Objects) < 1 || len(p.Objects) > 16 {
 		return false
+	}
+	if p.FormKeys != nil {
+		if len(p.Objects) != 1 || len(p.FormKeys) != len(p.Objects[0].Fields) {
+			return false
+		}
+		used := map[string]bool{}
+		for field, alias := range p.FormKeys {
+			if !formKey.MatchString(alias) || used[alias] || p.Objects[0].Fields[field] == "" {
+				return false
+			}
+			used[alias] = true
+		}
 	}
 	if len(p.Tools) > 32 {
 		return false
@@ -115,8 +130,13 @@ func (d defaults) projectFor(pair string) projectData {
 
 // A user may supply a business reference without editing an event envelope.
 func (p projectData) seedInbound(s *state, v *inbound) {
+	index := 0
+	if v.Reference == "" && (s.Pair == "lead_source/tally" || s.Pair == "website_form/tally") {
+		index = s.FormSubmissions
+		s.FormSubmissions++
+	}
 	if v.Text == "" {
-		v.Text = p.label(0)
+		v.Text = p.label(index)
 	}
 	switch s.Pair {
 	case "event_webinar/zoom_webinar":
@@ -133,16 +153,16 @@ func (p projectData) seedInbound(s *state, v *inbound) {
 			v.Reference = o.Key
 			v.newSubmission = s.Pair == "lead_source/tally" || s.Pair == "website_form/tally"
 		}
-		if len(v.Answers) == 0 {
+		if len(v.Answers) == 0 && (p.FormKeys == nil || v.newSubmission) {
 			keys := []string{}
 			for k := range o.Fields {
 				keys = append(keys, k)
 			}
 			slices.Sort(keys)
-			if len(keys) == 0 {
+			if len(keys) == 0 && p.FormKeys == nil {
 				keys = []string{"title"}
 			}
-			row := p.row(o, 0)
+			row := p.row(o, index)
 			for _, k := range keys {
 				value := fmt.Sprint(row[k])
 				if k == "title" || k == "label" || k == "name" {
@@ -340,4 +360,51 @@ func (p *projectData) applyProjection(facts sdk.DevelopmentProjection, c sdk.Con
 		return nil
 	}
 	return sdk.PermanentError("development.projection_object_missing", denied)
+}
+
+// Form values originate either in a typed create action or a signed selection
+// of the current record. Never fill missing fields on an existing record.
+func (p projectData) mapForm(v *inbound) error {
+	if p.FormKeys == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, a := range v.Answers {
+		key := textField(a, "key")
+		alias := p.FormKeys[key]
+		if alias == "" || seen[key] {
+			return denied
+		}
+		seen[key] = true
+		typ := p.Objects[0].Fields[key]
+		switch x := a["value"].(type) {
+		case bool:
+			if typ != "boolean" {
+				return denied
+			}
+			a["type"] = "CHECKBOXES"
+		case string:
+			if typ != "text" {
+				return denied
+			}
+			a["type"] = "INPUT_TEXT"
+		case int, int64:
+			if typ != "integer" && typ != "number" {
+				return denied
+			}
+			a["type"] = "INPUT_NUMBER"
+		case float64:
+			if typ != "number" && (typ != "integer" || x != float64(int64(x)) || x > 9007199254740991 || x < -9007199254740991) {
+				return denied
+			}
+			a["type"] = "INPUT_NUMBER"
+		default:
+			return denied
+		}
+		a["key"] = alias
+	}
+	if len(seen) != len(p.FormKeys) {
+		return denied
+	}
+	return nil
 }
